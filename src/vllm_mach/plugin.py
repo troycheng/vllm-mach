@@ -10,7 +10,10 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .mxfp6 import register_dense_kernel
-from .stack import BASE_PACKAGES, CACHE_NAMESPACE, NATIVE_VERSION, SUPPORTED_VLLM, check_versions
+from .stack import (
+    BASE_PACKAGES, CACHE_NAMESPACE, NATIVE_VERSION, SUPPORTED_VLLM,
+    check_versions, resolve_vllm_release,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +49,10 @@ def register_compile_factors() -> None:
         # The early AOT lookup may precede the post-load MoE graph marker.
         "VLLM_MACH_MOE_HIGH_M_COMPACT": "0",
     }.items():
-        envs.environment_variables[name] = (
-            lambda name=name, default=default: os.environ.get(name, default)
+        # A custom vLLM build may already expose a typed getter and model-aware
+        # defaults for the same flag. Preserve its runtime semantics.
+        envs.environment_variables.setdefault(
+            name, lambda name=name, default=default: os.environ.get(name, default)
         )
 
 
@@ -73,16 +78,17 @@ def register() -> None:
         os.environ.get(name) == "1" for name in
         ("VLLM_MACH_NATIVE_MXFP8", "VLLM_MACH_LM_HEAD_SAMPLING")
     ) or "mach" in {name.strip() for name in os.environ.get("VLLM_PLUGINS", "").split(",")}
-    installed = version("vllm").split("+", 1)[0]
+    installed_version = version("vllm")
+    installed = resolve_vllm_release(installed_version)
     if installed not in SUPPORTED_VLLM:
         if selected:
             raise RuntimeError(
-                f"Explicit Mach selection requires vLLM {' or '.join(SUPPORTED_VLLM)}; found {installed}"
+                f"Explicit Mach selection requires vLLM {' or '.join(SUPPORTED_VLLM)}; found {installed_version}"
             )
         logger.warning(
             "Skipping vLLM Mach plugin: requires vLLM %s; found %s. "
             "The installed vLLM runtime will continue without external Mach hooks.",
-            " or ".join(SUPPORTED_VLLM), installed,
+            " or ".join(SUPPORTED_VLLM), installed_version,
         )
         return
     if selected:

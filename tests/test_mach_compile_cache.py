@@ -4,6 +4,47 @@ import logging
 import pytest
 
 
+@pytest.mark.parametrize("dense_enabled", [False, True])
+def test_compile_factors_preserve_existing_model_defaults(monkeypatch, dense_enabled):
+    from vllm import envs
+    from vllm_mach.plugin import register_compile_factors
+
+    names = ("VLLM_MACH_GDN_PERSISTENT", "VLLM_MACH_GDN_BA_OVERLAP")
+    monkeypatch.setattr(envs, "environment_variables", dict(envs.environment_variables))
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    getters = {name: envs.environment_variables[name] for name in names}
+    envs.set_mach_dense_defaults(dense_enabled)
+    try:
+        register_compile_factors()
+        for name in names:
+            assert envs.environment_variables[name] is getters[name]
+            assert getattr(envs, name) is dense_enabled
+            monkeypatch.setenv(name, "0")
+            assert getattr(envs, name) is False
+            monkeypatch.setenv(name, "1")
+            assert getattr(envs, name) is True
+            monkeypatch.delenv(name)
+            assert getattr(envs, name) is dense_enabled
+    finally:
+        envs.set_mach_dense_defaults(False)
+
+
+def test_compile_factors_preserve_other_existing_boolean_getters(monkeypatch):
+    from vllm import envs
+    from vllm_mach.plugin import register_compile_factors
+
+    name = "VLLM_MACH_MXFP8_NORM_QUANT"
+    monkeypatch.setattr(envs, "environment_variables", dict(envs.environment_variables))
+    monkeypatch.setenv(name, "0")
+    getter = envs.environment_variables[name]
+    register_compile_factors()
+    assert envs.environment_variables[name] is getter
+    assert getattr(envs, name) is False
+    monkeypatch.setenv(name, "1")
+    assert getattr(envs, name) is True
+
+
 @pytest.mark.parametrize('name,value', [
     ('VLLM_MACH_FUSED_GEMMA_NORM', '0'),
     ('VLLM_MACH_MXFP8_BACKEND', 'flashinfer'),
@@ -25,12 +66,9 @@ def test_compile_factors_include_adapter_switches(monkeypatch, name, value):
     before = envs.compile_factors()
     monkeypatch.setenv(name, value)
     after = envs.compile_factors()
-    if name in {"VLLM_MACH_GDN_PERSISTENT", "VLLM_MACH_GDN_BA_OVERLAP"}:
-        # Disabled opt-ins deliberately leave the ordinary vLLM cache unpartitioned.
-        assert name not in before
-    else:
+    if name in before:
         assert before[name] != after[name]
-    assert after[name] == value
+    assert after[name] == envs.environment_variables[name]()
     assert len(after['VLLM_MACH_CODE_HASH']) == 64
     assert before['VLLM_MACH_CODE_HASH'] == after['VLLM_MACH_CODE_HASH']
 

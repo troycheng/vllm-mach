@@ -1,12 +1,141 @@
 """Version selection and ABI gates must remain independent of CUDA imports."""
 import os
+import json
+import subprocess
 import sys
+import tomllib
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from packaging.requirements import Requirement
 
 from vllm_mach import stack
+
+
+@pytest.mark.parametrize("found,expected", [
+    ("0.33.0", "0.33.0"),
+    ("0.33.0+cu130", "0.33.0"),
+    ("0.34.0", "0.34.0"),
+    ("0.34.0+opt.g1234567", "0.34.0"),
+    ("0.35.0", "0.35.0"),
+])
+def test_release_resolution_preserves_supported_stable_versions(found, expected):
+    assert stack.resolve_vllm_release(found) == expected
+
+
+def test_distribution_requirement_keeps_033_and_excludes_035():
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    requirement = next(Requirement(x) for x in project["project"]["dependencies"]
+                       if Requirement(x).name == "vllm")
+    for version in ("0.33.0", "0.33.1.dev2+g8eed5bbbb0", "0.34.0",
+                    "0.34.2.dev37+gabcdef012345"):
+        assert requirement.specifier.contains(version)
+    for version in ("0.35.0", "0.35.0.dev1+gabcdef012345"):
+        assert not requirement.specifier.contains(version)
+
+
+@pytest.mark.parametrize("release,version,profile", [
+    ("0.33.0", "0.33.1.dev2+g8eed5bbbb0", ""),
+    ("0.34.0", "0.34.1.dev1+g1c2496f32", "v034"),
+])
+def test_optimized_vllm_marker_selects_matching_release(
+    monkeypatch, tmp_path, release, version, profile
+):
+    marker = tmp_path / "_sm120_release_base.py"
+    monkeypatch.setattr(stack, "_vllm_package_dir", lambda: tmp_path)
+    monkeypatch.setattr(stack, "_editable_vllm_has_base", lambda *_: False)
+    assert stack.resolve_vllm_release(version) == version.split("+")[0]
+    marker.write_text(
+        f'BASE_RELEASE = "{release}"\n'
+        f'BASE_COMMIT = "{stack._VLLM_BASE_COMMITS[release]}"\n'
+    )
+    assert stack.resolve_vllm_release(version) == release
+    assert stack.resolve_vllm_release(f"{release[:4]}.2.dev37+gabcdef012345") == release
+    assert stack.require_version("vllm", version, release) == version
+    assert stack.profile_directory(tmp_path, version) == tmp_path / profile
+    other_series = "0.34" if release == "0.33.0" else "0.33"
+    for other in (f"{other_series}.1.dev1+g1c2496f32", "0.35.0",
+                  "0.35.0.dev1+g1c2496f32", f"{release[:4]}.1.dev1"):
+        assert stack.resolve_vllm_release(other) != release
+    marker.write_text(f'BASE_RELEASE = "{release}"\nBASE_COMMIT = "wrong"\n')
+    assert stack.resolve_vllm_release(version) == version.split("+")[0]
+
+
+@pytest.mark.parametrize("release", ["0.33.0", "0.34.0"])
+def test_optimized_editable_vllm_proves_tag_and_commit(monkeypatch, tmp_path, release):
+    root = tmp_path / "vllm-source"
+    root.mkdir()
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(root), *args], check=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    (root / "vllm").mkdir()
+    (root / "vllm/__init__.py").write_text("")
+    git("add", "vllm/__init__.py")
+    git("-c", "user.name=Mach test", "-c", "user.email=mach@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("tag", f"v{release}")
+    (root / "vllm/__init__.py").write_text("# optimization\n")
+    git("add", "vllm/__init__.py")
+    git("-c", "user.name=Mach test", "-c", "user.email=mach@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "optimization")
+    commit = git("rev-parse", "--short=10", "HEAD")
+    direct = json.dumps({"url": root.as_uri(), "dir_info": {"editable": True}})
+    monkeypatch.setitem(stack._VLLM_BASE_COMMITS, release, base)
+    monkeypatch.setattr(stack, "_vllm_package_dir", lambda: root / "vllm")
+    monkeypatch.setattr(stack.metadata, "distribution", lambda _: SimpleNamespace(
+        read_text=lambda name: direct if name == "direct_url.json" else None
+    ))
+    stack._editable_vllm_has_base.cache_clear()
+    dev_version = f"{release[:4]}.1"
+    assert stack.resolve_vllm_release(f"{dev_version}.dev1+g{commit}") == release
+    (root / "vllm/__init__.py").write_text("# another optimization\n")
+    git("add", "vllm/__init__.py")
+    git("-c", "user.name=Mach test", "-c", "user.email=mach@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "next optimization")
+    new_commit = git("rev-parse", "--short=10", "HEAD")
+    stack._editable_vllm_has_base.cache_clear()
+    assert stack.resolve_vllm_release(f"{dev_version}.dev2+g{new_commit}") == release
+    assert stack.resolve_vllm_release(f"{dev_version}.dev1+g{commit}") == release
+    stack._editable_vllm_has_base.cache_clear()
+    assert stack.resolve_vllm_release(f"{dev_version}.dev1+gdeadbeef") == f"{dev_version}.dev1"
+    git("tag", "v0.35.0")
+    stack._editable_vllm_has_base.cache_clear()
+    assert stack.resolve_vllm_release(f"{dev_version}.dev2+g{new_commit}") == f"{dev_version}.dev2"
+    git("tag", "-d", "v0.35.0")
+    git("tag", f"v{dev_version}")
+    stack._editable_vllm_has_base.cache_clear()
+    assert stack.resolve_vllm_release(f"{dev_version}.dev2+g{new_commit}") == f"{dev_version}.dev2"
+
+
+@pytest.mark.parametrize("release,dev", [
+    ("0.33.0", "0.33.1.dev2+g8eed5bbbb0"),
+    ("0.34.0", "0.34.1.dev1+g1c2496f32"),
+])
+def test_plugin_accepts_only_verified_optimized_build(monkeypatch, release, dev):
+    from vllm_mach import plugin
+
+    packages = stack.packages_for_vllm(release)
+    versions = {**packages, "vllm": dev, "torch": stack.TORCH_BUILD}
+    monkeypatch.setenv("VLLM_PLUGINS", "mach")
+    monkeypatch.setattr(plugin, "version", versions.__getitem__)
+    monkeypatch.setattr(plugin, "BASE_PACKAGES", packages)
+    monkeypatch.setattr(stack, "_has_vllm_base_marker", lambda found: found == release)
+    dense = Mock(return_value=False)
+    monkeypatch.setattr(plugin, "register_dense_kernel", dense)
+    plugin.register()
+    dense.assert_called_once()
+    monkeypatch.setattr(stack, "_has_vllm_base_marker", lambda _: False)
+    monkeypatch.setattr(stack, "_editable_vllm_has_base", lambda *_: False)
+    with pytest.raises(RuntimeError, match="Explicit Mach"):
+        plugin.register()
 
 
 @pytest.mark.parametrize("release", stack.SUPPORTED_VLLM)

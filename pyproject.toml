@@ -10,7 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = "Apache-2.0"
 authors = [{name = "Tong Cheng"}]
-dependencies = ["vllm>=0.33.0,<=0.34.0"]
+# Optimized builds based on v0.33.0 or v0.34.0 can carry a development version. The
+# runtime version gate verifies their source baseline before enabling hooks.
+dependencies = ["vllm>=0.33.0.dev0,<0.35.0"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3",

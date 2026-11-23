@@ -19,6 +19,17 @@ To build on 0.33.0, add `--build-arg VLLM_IMAGE=vllm/vllm-openai@sha256:91ee972a
 
 [`vllm_mach.stack`](../src/vllm_mach/stack.py) is the version source used by the package, build scripts and startup checks.
 
+An optimized checkout based on vLLM 0.33.0 or 0.34.0 can report a
+`0.33.x.devN+g<commit>` or `0.34.x.devN+g<commit>` package version. Mach
+selects that baseline's profile only when it can verify the release: an
+editable Git checkout must retain the corresponding tag at the official base
+commit and contain the recorded version commit in its history. The base commits
+are `4ba787ec9959e566d3b587a796dff07673324da5` for v0.33.0 and
+`62d4bc3c7e33b1b6c906e233e6af2d3506c482ca` for v0.34.0. A source overlay
+installed in an image without Git can instead supply
+`vllm/_sm120_release_base.py` with the matching `BASE_RELEASE` and
+`BASE_COMMIT`. Other development builds remain unsupported.
+
 | Component | Version |
 |---|---|
 | Python | 3.12 in the serving image |
