@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Validated Qwen3.5-35B TP2 projection dispatch, installed before capture."""
+"""Validated Qwen MoE TP2 projection dispatch, installed before capture."""
 
 from __future__ import annotations
 
@@ -47,9 +47,10 @@ def prepare(model, problems, dtype: torch.dtype) -> int:
     language_model = getattr(model, "language_model", model)
     config = getattr(language_model, "config", None)
     config = getattr(config, "text_config", config)
-    if (getattr(config, "model_type", None) != "qwen3_5_moe_text"
-            or any(getattr(config, key, None) != value
-                   for key, value in _GEOMETRY.items())):
+    model_type = getattr(config, "model_type", None)
+    if model_type not in ("qwen3_5_moe_text", "qwen4_exp_text") or any(
+        getattr(config, key, None) != value for key, value in _GEOMETRY.items()
+    ):
         return 0
     # Memory profiling invokes warmup outside set_current_vllm_config(). Read
     # the actual model's config rather than relying on a thread-local context.
@@ -66,7 +67,17 @@ def prepare(model, problems, dtype: torch.dtype) -> int:
             or vllm_config.speculative_config is not None
             or vllm_config.lora_config is not None):
         return 0
-    if not _SHAPES.issubset({(n, k) for n, k, *_ in problems}):
+    shapes, table_path, label = _SHAPES, _TABLE, "Qwen3.5-35B"
+    if model_type == "qwen4_exp_text":
+        if vllm_config.model_config.architecture != "Qwen4MoeForConditionalGeneration":
+            return 0
+        if (getattr(config, "quantize_hyper_connections", False)
+                and os.environ.get("VLLM_QWEN4_MXFP6_GR_DECODE", "0") != "1"):
+            return 0
+        shapes = _SHAPES | {(10240, 2048)}
+        table_path = _TABLE.with_name("qwen4_moe_projection.json")
+        label = "Qwen4-35B"
+    if not shapes.issubset({(n, k) for n, k, *_ in problems}):
         return 0
     device = problems[0][2].device
     if device.type != "cuda" or torch.cuda.get_device_capability(device) != (12, 0):
@@ -87,7 +98,7 @@ def prepare(model, problems, dtype: torch.dtype) -> int:
     ops = torch.ops.mxfp6
     if not all(hasattr(ops, name) for name in ("w6a8_config_abi", "set_w6a8_config")):
         raise RuntimeError("MoE projection tuning requires an updated mxfp6-sm120 build")
-    table = json.loads(_TABLE.read_text())
+    table = json.loads(table_path.read_text())
     anchor = torch.empty(0, device=device, dtype=torch.uint8)
     actual_abi = ops.w6a8_config_abi(anchor)
     if actual_abi != table["native_config_abi"]:
@@ -101,5 +112,7 @@ def prepare(model, problems, dtype: torch.dtype) -> int:
         ):
             raise RuntimeError(f"Could not register MoE projection config: {row}")
     count = len(table["entries"])
-    logger.info("Mach installed %d Qwen3.5-35B TP2 projection configs (%s)", count, actual_abi)
+    logger.info(
+        "Mach installed %d %s TP2 projection configs (%s)", count, label, actual_abi
+    )
     return count

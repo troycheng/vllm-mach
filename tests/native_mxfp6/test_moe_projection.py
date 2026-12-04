@@ -1,4 +1,4 @@
-"""CPU coverage for the Qwen3.5 projection override admission boundary."""
+"""CPU coverage for the Qwen MoE projection override admission boundary."""
 
 from __future__ import annotations
 
@@ -81,6 +81,48 @@ def test_eligible_rank_registers_each_frozen_row_once(eligible):
         (row["m"], row["n"], row["k"], *row["config"], 0, torch.bfloat16)
         for row in table["entries"]
     ]
+
+
+@pytest.fixture
+def qwen4(eligible):
+    eligible.config.model_type = "qwen4_exp_text"
+    eligible.vllm_config.model_config = NS(
+        architecture="Qwen4MoeForConditionalGeneration"
+    )
+    weight = eligible.problems[0][2]
+    eligible.problems.append((10240, 2048, weight, object()))
+    return eligible
+
+
+@pytest.mark.parametrize("fused_gr", [False, True])
+def test_qwen4_uses_its_own_projection_table(qwen4, monkeypatch, fused_gr):
+    qwen4.config.quantize_hyper_connections = fused_gr
+    monkeypatch.setenv("VLLM_QWEN4_MXFP6_GR_DECODE", str(int(fused_gr)))
+    table = projection._TABLE.with_name("qwen4_moe_projection.json")
+    entries = json.loads(table.read_text())["entries"]
+    count = projection.prepare(qwen4.model, qwen4.problems, torch.bfloat16)
+    assert count == len(entries) == 10
+    assert qwen4.ops.calls == [
+        (row["m"], row["n"], row["k"], *row["config"], 0, torch.bfloat16)
+        for row in entries
+    ]
+    ple_shapes = {call[:3] for call in qwen4.ops.calls if call[1] == 10240}
+    assert ple_shapes == {(32, 10240, 2048), (64, 10240, 2048)}
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["architecture", "quantized_gr", "missing_projection"]
+)
+def test_qwen4_skips_unmeasured_configurations(qwen4, monkeypatch, mismatch):
+    monkeypatch.delenv("VLLM_QWEN4_MXFP6_GR_DECODE", raising=False)
+    if mismatch == "architecture":
+        qwen4.vllm_config.model_config.architecture = "Qwen4ForConditionalGeneration"
+    elif mismatch == "quantized_gr":
+        qwen4.config.quantize_hyper_connections = True
+    else:
+        qwen4.problems.pop()
+    assert projection.prepare(qwen4.model, qwen4.problems, torch.bfloat16) == 0
+    assert not qwen4.ops.calls
 
 
 def test_abi_is_checked_before_any_registration(eligible):

@@ -313,3 +313,45 @@ def test_moe_preserves_explicit_graph_sizes_and_vllm_defaults(tmp_path, model_ty
     command, _ = build_command(args, extra + override)
     assert command.count("--compilation-config") == 1
     assert command[-len(override) :] == override
+
+
+@torch.inference_mode()
+def test_qwen4_grouped_w1_replays_changing_expert_load():
+    """Exercise scratch reuse and device-side metadata with new routes each replay."""
+    mxfp6 = pytest.importorskip("mxfp6")
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (12, 0):
+        pytest.skip("requires SM120")
+    from vllm_mach.mxfp6.qwen4_moe import grouped_gemm_out
+
+    gen = torch.Generator(device="cuda").manual_seed(64)
+    options = dict(dtype=torch.uint8, device="cuda")
+    weights = (
+        torch.randint(256, (256, 512, 1536), generator=gen, **options),
+        torch.full((256, 512 * 64), 119, **options),
+        torch.randint(256, (256, 2048, 192), generator=gen, **options),
+        torch.full((256, 2048 * 8), 119, **options),
+    )
+    hidden = torch.empty(64, 2048, device="cuda", dtype=torch.bfloat16)
+    logits = hidden.new_empty((64, 256))
+    output = torch.empty_like(hidden)
+    scratch = [hidden.new_empty(shape) for shape in mxfp6.qwen35_grouped_workspace_shapes(64)]
+    workspace = mxfp6.Qwen35GroupedWorkspace.from_storage(output, *scratch)
+
+    def run(gemm):
+        gemm(workspace, hidden, logits, *weights, renormalize=True)
+        mxfp6.qwen35_grouped_reduce_out(workspace, output)
+
+    hidden.normal_(generator=gen)
+    logits.normal_(generator=gen)
+    run(grouped_gemm_out)
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        run(grouped_gemm_out)
+    for active in (8, 256, 48):
+        hidden.normal_(generator=gen)
+        logits.normal_(generator=gen)
+        logits[:, active:].fill_(-128)
+        run(mxfp6.qwen35_grouped_gemm_out)
+        expected = output.clone()
+        graph.replay()
+        torch.testing.assert_close(output, expected, rtol=0, atol=0)

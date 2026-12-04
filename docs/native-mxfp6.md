@@ -30,6 +30,21 @@ and remain available in Git history. The native test suite covers the package, w
 
 ## Numerical and execution contracts
 
+The Qwen4-35B-A3B MXFP6 TP2 runner in vLLM's `0.34.0_opt` branch can
+import `vllm_mach.mxfp6.qwen4_moe.grouped_gemm_out` directly. At 64
+token rows, the router prepares grouped CUTLASS W1 metadata while
+permuting activations. A separate SiLU/MXFP8 quantization feeds the
+existing W2 kernel. This schedule uses the public `mxfp6-sm120` 0.3.2
+operations and the runner's existing workspace.
+
+The same branch imports `vllm_mach.mxfp6.moe_projection.prepare` when
+`VLLM_MACH_MOE_PROJECTION_TUNING=1`. Use `MXFP6_AUTOTUNE=off` and the
+BF16-GR checkpoint or enable `VLLM_QWEN4_MXFP6_GR_DECODE=1` on the
+quantized-GR checkpoint for the Qwen4 SM120 TP2 table. Its ten W6A8 projection
+configurations cover physical batches 16, 32 and 64, including the
+10240-by-2048 projection. Workers verify the native configuration ABI
+before installing the table.
+
 The base path retains packed checkpoint weights and dynamically quantizes
 activations to MXFP8. Manual AR/Norm fusion changes reduction/rounding order.
 The launcher uses BF16 activations/KV, TP2/PP1, V2 runner, non-speculative
