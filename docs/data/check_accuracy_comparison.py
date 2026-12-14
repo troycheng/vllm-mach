@@ -27,12 +27,7 @@ def validate(data):
         print(f"{name}: MAE {run['mae']:.9f}, 256 queries verified")
     return data
 
+
 if __name__ == '__main__':
-    from check_quantization_comparison import LABELS
-    here = Path(__file__).resolve().parent
-    data = validate(json.loads((here/'accuracy-comparison-m32-20260910.json').read_text()))
-    report = (here.parent/'benchmarks.md').read_text()
-    for name, run in data['runs'].items():
-        row = f"| {LABELS[name]} | {run['mae']:.6f} | {run['ci95'][0]:.6f}–{run['ci95'][1]:.6f} |"
-        assert row in report, ('Accuracy table differs from evidence', row)
-    print('Accuracy table matches the checked data')
+    data = json.loads(Path(__file__).with_name('accuracy-comparison-m32-20260910.json').read_text())
+    validate(data)

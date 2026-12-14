@@ -1,46 +1,23 @@
-# Native GDN decode options
+# Native MXFP6 GDN decode
 
-The persistent kernel and BA overlap scheduling are ported from historical
-commit `8c5021a` into the current native MXFP6 profile. They are independent
-default routes and do not restore the EXL3 overlay or require an EXL3 checkpoint.
+These options apply to Qwen3.8-27B Dense and Qwen3.5-35B-A3B MoE on two SM120 GPUs with BF16 activations and native MXFP6 QKV projections. See the [launcher settings](installation.md#configuration-and-memory).
 
-| Option | Physical decode rows | Recurrent state | Serving comparison |
-|---|---|---|---|
-| `--gdn-persistent` | 1, 2, 4, 8 | FP32 or FP16 | default vs persistent; full_ba vs full_gdn |
-| `--gdn-ba-overlap` | 16, 24, 32 | FP32 or FP16 | full vs full_ba |
+## Recurrent state
 
-Both support Qwen 27B dense (hidden 5120, 16 QK heads, 48 V heads) and
-Qwen3.5-35B-A3B MoE (hidden 2048, 16 QK heads, 32 V heads), with head dimension
-128, TP2, BF16 activations/conv state and native MXFP6 QKV projection on SM120.
-The 35B launcher retains FP32 recurrent state; its validation and serving
-measurements are recorded separately in [the MoE profile](qwen35-moe.md). LoRA/split QKV, other quantization paths,
-other geometries, prefill, mixed batches and speculative decoding use the
-original method. The full_ba experiment differs from full only in BA overlap.
+The launcher stores recurrent state in FP32 by default. Add `--fp16-ssm` to store it in FP16. Convolution state and attention KV stay in BF16. FP16 changes rounding at every state update. Check [precision for the measured profiles](installation.md#vllm-034-qualification) when choosing a configuration.
 
-The native workspace warmup installs eligible layer methods once, after weights
-load and before profiling. Persistent warms M1/2/4/8 scratch and its JIT module;
-BA warms cuBLAS on the auxiliary stream. No state pool is converted. Persistent
-uses a separate JIT variant and scratch key for each state dtype, FP32 or FP16. Both
-are enabled by the default launcher. Use `--no-gdn-persistent` and
-`--no-gdn-ba-overlap` for independent opt-outs. Benchmark arm `default` retains
-the previous configuration with both disabled; `persistent` enables only the
-small-batch route; `gdn` is the new default with both enabled. `full` retains
-the previous full options; `full_ba` is the BA-only full ablation; `full_gdn` is the corrected full
-configuration, including FP16 persistent.
+## Decode schedule
 
-Persistent fuses BA, convolution, gating and recurrent update. Its math is
-not bitwise equivalent to the native composition. The port preserves the
-historical source's Apache-2.0 notices and changes padding admission to skip
-both negative indices and the reserved null slot zero. Empty graph rows produce
-zero core output without modifying either state pool. The shared barrier and
-scratch require the worker's serialized execution; concurrent replay of graphs
-on independent streams is outside the supported contract.
+| Default optimization | Physical token rows | Disable with |
+|---|---|---|
+| Persistent GDN | 1, 2, 4, 8 | `--no-gdn-persistent` |
+| BA overlap | 16, 24, 32 | `--no-gdn-ba-overlap` |
 
-BA overlap retains the native BA GEMM, convolution and packed recurrent kernel.
-The auxiliary stream waits for hidden states, executes BA and contiguous a/b
-splits; the main stream executes QKV and convolution, then joins before
-recurrence. Output norm/projection remain native. Allocator stream ownership
-is recorded for side-stream results; unsupported calls create no pending work.
+Both routes support FP32 and FP16 recurrent state. Workers prepare scratch buffers and streams during warmup. Prefill, mixed batches, other geometries, speculative decoding, LoRA and split QKV follow the original path.
+
+Persistent GDN fuses BA, convolution, gating and the recurrent update. It changes floating-point operation order. Padding slots at or below zero produce zero core output and leave both state pools unchanged. The workspace requires serialized graph replay within each worker.
+
+BA overlap runs the native BA GEMM and contiguous a/b splits on an auxiliary stream while the main stream executes QKV and convolution. The streams join before recurrence. The norm and output projection keep their native implementations.
 
 ## Validation protocol
 
@@ -60,95 +37,4 @@ prefill, speculative, missing-metadata and mixed-batch fallbacks. The wheel
 ships the CUDA source and host support; no dependency files are overwritten
 by enabling either option.
 
-The following full-model fidelity and ShareGPT results cover 27B only.
-Full-model fidelity uses frozen teacher-forced continuations, not free-token
-text similarity. M32 checks BA overlap and persistent fallback. A separate
-physical-M4 run of BF16, previous default, persistent-only and combined default scores all 256 queries and
-10,479 target tokens on the active small-batch route. Every scored step's
-physical shape is asserted and cohort zero is repeated. Dispatch/capture
-counts are recorded per TP rank; these are not graph replay counters.
-
-Serving repeats the existing fixed-token ShareGPT-prefix protocol: 3000/1000,
-c4/c16/c24/c32, 20/80/120/160 requests, per-point 128-token warmups and identical
-prompt seeds/arrival schedules. Separate GPUs are used for fidelity and serving.
-No HTTP throughput figure is inferred from the earlier forward microbenchmarks.
-
-See [native fidelity and serving](https://github.com/troycheng/vllm-mach/blob/eaa0acd6f5700913d10a422f6d4075614b9fb6be/docs/native-fidelity.md) for measured results and
-[physical-M4 raw data](data/gdn-m4-fidelity.json) for the persistent diagnostic.
-
-## Physical-M4 result (September 16)
-
-The matched M4 reference gives default MAE **0.089853** (95% interval
-0.081109–0.098933) and persistent MAE **0.085396** (0.077317–0.093790).
-The paired persistent-minus-default difference is **−0.004457**, with 95%
-query-bootstrap interval **[−0.007531, −0.001629]**. All four arms reproduce
-the first cohort exactly. Combined default and persistent-only gold logprobs
-match exactly. This is lower numerical error on these 256 queries,
-not evidence of higher task accuracy or a universal quality improvement.
-
-![Physical-M4 persistent fidelity](images/gdn-m4-fidelity.png)
-
-```bash
-# In the installed native environment, repeat with --arm default and --arm gdn.
-CUDA_VISIBLE_DEVICES=4,5 python tools/fidelity_native_mxfp6.py \
-  --arm persistent --physical-rows 4 --skip-head-probe \
-  --model /models/Qwen3.8-27B-MXFP6 \
-  --tokenizer /models/Qwen3.8-27B-official \
-  --manifest docs/data/fidelity-samples.json --output RESULTS/fidelity-m4/persistent
-
-# Run --arm bf16 with the official checkpoint in the clean stock environment.
-python docs/data/collect_gdn_m4.py --results RESULTS/fidelity-m4
-python docs/data/plot_comparison.py --gdn-m4-only
-```
-
-## Isolated serving ablations
-
-The [complete result table](https://github.com/troycheng/vllm-mach/blob/eaa0acd6f5700913d10a422f6d4075614b9fb6be/docs/native-fidelity.md#september-16-serving-throughput) retains the
-previous default/full, persistent-only and combined profiles. The README's
-main comparison now includes the September 17 Dense prefill-default retest;
-the ablation data below retain the September 16 configurations.
-
-![GDN throughput ablations](images/gdn-throughput-ablation.png)
-
-The paired settings differ only in the indicated GDN switch. In the matched
-September 16 run, persistent improves c4 from 325.91 to 371.18 output tokens/s
-(+13.89%). On the FP16 full profile, BA overlap improves c16/c24/c32 from
-1099.27/1422.97/1648.55 to 1126.29/1453.48/1679.71 (+2.46%/+2.14%/+1.89%).
-Inactive batch points stay within 0.2%. These are short single-run measurements,
-not throughput confidence intervals. Stock FP8/NVFP4 references in the main
-comparison reuse the original September 15 data.
-
-## Full c4 regression fix
-
-The initial full profile enabled FP16 SSM but disabled persistent, which at
-that point only supported FP32 state. It therefore used native GDN at c4,
-while default used persistent. This was a missing dtype integration.
-
-Persistent now specializes state loads/stores for FP16 or FP32, retains FP32
-accumulation and updates the existing state pool in place. Warmup obtains the
-resolved state dtype from the loaded layer, outside vLLM's global config
-context. Module and scratch keys include the state dtype. Full keeps FP16
-SSM, owner/lossless prefill, NVFP4 head and large-batch BA overlap.
-
-| Full configuration | c4 | c16 | c24 | c32 |
-|---|---:|---:|---:|---:|
-| Before: BA overlap, no persistent | 353.05 | 1126.29 | 1453.48 | 1679.71 |
-| Corrected: FP16 persistent + BA | 384.90 | 1124.27 | 1453.57 | 1674.83 |
-| Throughput change | +9.02% | -0.18% | +0.01% | -0.29% |
-
-Corrected full c4 is **3.70% above default**.
-Only the corrected full serving profile is remeasured; existing default,
-FP8/NVFP4 and other ablations are reused. The short-run timing limitation applies.
-
-M4 teacher-forced MAE is **0.086200** (95% CI
-0.078074–0.094701), versus **0.084917**
-without FP16 persistent. Paired Δ is **+0.001282** with 95% CI
-**[-0.002213, +0.004822]**. The interval crosses zero.
-M32 gold logprobs match the previous full profile exactly, and both M4/M32
-cohort repeats are exact. These are numerical-fidelity tests, not task accuracy.
-
-The full head probe retains 100.00% of global BF16 top-20
-candidates and 100.00% final top-1 agreement across
-11,996 eligible rows. Kernel acceptance passes all 16 dtype/layout/batch
-cases with changing inputs, padding and slot reuse; graph/eager outputs and
-state updates match bitwise. The eight FP32 cases retain the previous errors.
+[Fixed-token M4 measurements](data/gdn-m4-fidelity.json) · [Original 27B ablations](https://github.com/troycheng/vllm-mach/blob/v0.4.0/docs/gdn-decode.md#isolated-serving-ablations) · [MoE measurements](qwen35-moe.md#performance-and-numerical-fidelity)

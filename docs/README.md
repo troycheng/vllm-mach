@@ -1,11 +1,12 @@
 # Documentation
 
-Start with [performance by model size](performance.md), then use the guide for the profile you intend to run. Each profile guide owns its build, model inputs, runtime contract and benchmark command.
+Start with [performance by model size](performance.md), then choose the [Qwen4 runner integration](native-mxfp6.md#qwen4-35b-a3b) or a [released Qwen3.x profile](../README.md#run-a-released-profile).
 
 ## Model setup
 
 | Model / path | Start here | Model inputs |
 |---|---|---|
+| Qwen4-35B-A3B MXFP6 | [Runner integration on main](native-mxfp6.md#qwen4-35b-a3b) | Qwen4 MXFP6 checkpoint and Qwen4-enabled `0.34.0_opt` runner |
 | Qwen3.5-2B MXFP8 | [Champion](mxfp8-2b-champion.md) | [Public BF16 reconstruction](mxfp8-2b-model.md) |
 | Qwen3.5-based 2B NVFP4 | [Shared GDN runtime](gdn-runtime.md) | Existing compatible compressed-tensors NVFP4 checkpoint |
 | Qwen3.5-4B MXFP8 | [Champion](mxfp8-champion.md) | [BF16 + released L0 asset](mxfp8-model.md) |
@@ -15,6 +16,7 @@ Start with [performance by model size](performance.md), then use the guide for t
 
 ## Performance and precision
 
+- [Qwen4 TP2 results](performance.md#qwen4-35b-a3b) include output throughput and per-user decode speed at c1–c64. See also [Qwen4 profiling and KL against BF16](native-mxfp6.md#qwen4-measurements) and [Qwen3.5 deployment results](performance.md#qwen35-deployments).
 - [vLLM 0.34 throughput](performance.md#vllm-034-throughput) covers the five serving profiles. [Precision and KV capacity](installation.md#vllm-034-qualification) includes the 27B Dense M4/M32 checks with 400-token attention blocks.
 - [Full vLLM 0.33 concurrency curves](performance.md#vllm-0330-concurrency-curves) include per-model throughput and precision. The [measurement records](data/evidence-vllm033/README.md) document each comparison.
 - [Block-FP8 validation](fp8-profile.md#precision-and-qualification): precision results and benchmark commands.
@@ -24,12 +26,12 @@ Start with [performance by model size](performance.md), then use the guide for t
 | Area | Guides |
 |---|---|
 | Native integration and compatibility | [MXFP6](native-mxfp6.md), [MXFP8 installation](mxfp8-installation.md) |
-| GDN and scheduling | [Shared GDN/Mamba runtime](gdn-runtime.md), [MXFP6 GDN](gdn-decode.md), [MXFP8 GDN](mxfp8-gdn.md), [FP16 SSM](fp16-ssm.md) |
+| GDN and scheduling | [Shared GDN/Mamba runtime](gdn-runtime.md), [MXFP6 GDN](gdn-decode.md), [MXFP8 GDN](mxfp8-gdn.md), [FP16 SSM](gdn-decode.md#recurrent-state) |
 | Fusion and prefill | [Producers](dense-producer-fusion.md), [AR/Norm/MXFP8](ar-norm-mxfp8.md), [lossless prefill](../native/lossless_prefill/README.md), [owner prefill](../native/owner_prefill/README.md) |
-| MoE | [Projection dispatch](moe-projection-20260923.md), [model integration](qwen35-moe.md) |
+| MoE | [Qwen4 experts and projections](native-mxfp6.md#qwen4-35b-a3b), [Qwen3.5 projection dispatch](qwen35-moe.md#projection-dispatch) |
 | Block-FP8 | [Linear](fp8-linear.md), [activation](fp8-activation.md), [attention](fp8-attention.md) |
 
-## Historical measurements
+## vLLM 0.29 archive
 
 - [vLLM 0.29 performance](performance-vllm029.md): original FP8/NVFP4 comparisons and [normalized data](data/model-performance.json).
 - [2B/4B benchmark and reproduction protocol](mxfp8-benchmark.md), [October sampling recheck](best-path-recheck-20261015.md) and [fixed-gold reproduction](performance-vllm029.md#reproduce-mxfp8-fidelity).

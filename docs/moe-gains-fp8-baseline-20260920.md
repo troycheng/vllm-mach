@@ -1,8 +1,8 @@
-# MoE throughput gains: MXFP6 baseline
+# Qwen3.5-35B-A3B on vLLM 0.29
 
-MXFP6 was retested on September 28, 2026, using physical GPUs 6/7 (RTX 5090, TP2). Each throughput is the arithmetic mean of two sweeps with unlocked GPU clocks. The sequence starts with decode CUDA Graphs and adds one optimization flag or graph mode per row. The denominator remains the historical user-hosted open-source vLLM 0.29.0 FP8 service measured September 17, as requested; its launch configuration was not inspected. Total gains compare deployments across dates.
+The September 28, 2026 MXFP6 results average two sweeps on two RTX 5090s. Each row adds one setting. The FP8 reference is the September 17 vLLM 0.29 deployment.
 
-Each cell shows **gain over the previous row / total gain over the open-source vLLM 0.29.0 FP8 service**. Incremental gain is `(current throughput / previous throughput - 1) × 100%`; total gain replaces the denominator with FP8 throughput. Calculations use unrounded rates. The first row has no predecessor, shown as “—”. Mean is the equally weighted average of the four concurrency-specific percentages.
+Each cell shows the gain over the previous row followed by the gain over FP8. The mean weights each concurrency equally.
 
 | Configuration | c4 | c16 | c24 | c32 | Mean |
 |---|---:|---:|---:|---:|---:|
@@ -41,4 +41,4 @@ Each sweep scores 16/32/48/64 requests at c4/c16/c24/c32, after a concurrency-si
 
 - [Retest measurements, exact launches, request validation and gain calculations](data/moe-recheck-20260928.json)
 - [Historical open-source FP8 measurements](data/qwen35-default-full-20260917.json)
-- [Projection dispatch implementation and validation](moe-projection-20260923.md)
+- [Projection dispatch implementation and validation](qwen35-moe.md#projection-dispatch)

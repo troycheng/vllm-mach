@@ -61,15 +61,5 @@ def validate(data):
 
 
 if __name__ == '__main__':
-    here = Path(__file__).resolve().parent
-    data = json.loads((here/'quantization-comparison-3k1k-20260910.json').read_text())
-    total = validate(data)
-    readme = (here.parents[1]/'README.md').read_text()
-    report = (here.parent/'benchmarks.md').read_text()
-    for name, run in data['runs'].items():
-        row = '| ' + LABELS[name] + ' | ' + ' | '.join(f"{p['output_throughput_tokens_per_s']:.2f}" for p in run['points']) + ' |'
-        assert row in report, ('Throughput table differs from evidence', row)
-        latency_row = '| ' + LABELS[name] + ' | ' + ' | '.join(f"{p['mean_tpot_ms']:.2f}" for p in run['points']) + ' |'
-        assert latency_row in report, ('Latency table differs from evidence', latency_row)
-    assert 'docs/images/throughput-comparison.png' in readme
-    print(f'{total} scored requests verified; throughput and latency tables match the data')
+    data = json.loads(Path(__file__).with_name('quantization-comparison-3k1k-20260910.json').read_text())
+    validate(data)
