@@ -2,6 +2,68 @@
 
 RTX 5090 · 3,000 input / 1,000 output tokens · output tokens/s.
 
+## Qwen4-35B-A3B
+
+The [December 2026 measurements](data/serving-dec-2026.csv) compare two complete TP2 deployments on a pair of RTX 5090s. The block-FP8 baseline uses `vllm/vllm-openai:qwen4` with MTP and prefix caching disabled.
+
+Output is aggregate throughput across requests. Decode/user is the per-user speed during decoding. Both are in tokens/s. Gains use the displayed rates.
+
+| Concurrency | FP8 output | MXFP6 output | Output gain | FP8 decode/user | MXFP6 decode/user | Decode gain |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 205.36 | 364.00 | +77.25% | 215.36 | 377.00 | +75.06% |
+| 4 | 580.13 | 937.98 | +61.68% | 150.24 | 275.68 | +83.49% |
+| 8 | 910.15 | 1,521.22 | +67.14% | 115.62 | 223.76 | +93.53% |
+| 16 | 1,308.66 | 2,469.46 | +88.70% | 93.58 | 170.89 | +82.61% |
+| 32 | 1,813.57 | 3,507.30 | +93.39% | 68.11 | 129.16 | +89.63% |
+| 64 | 2,320.77 | 4,819.40 | +107.66% | 47.10 | 92.73 | +96.88% |
+
+[Qwen4 runner integration](native-mxfp6.md#qwen4-35b-a3b) · [Prefill, decode and KL against BF16](native-mxfp6.md#qwen4-measurements)
+
+## Qwen3.5 deployments
+
+The FP8 baseline uses `vllm/vllm-openai:v0.35.0`. The optimized deployment uses vLLM 0.34.0 with quantized SSM state. It includes 4B MXFP6 and Qwen3.5-27B. The [release tests](#vllm-034-throughput) use 4B MXFP8 or block FP8 and Qwen3.8-27B.
+
+### Qwen3.5-2B · TP1 · MXFP8
+
+| Concurrency | FP8 output | MXFP8 output | Output gain | FP8 decode/user | MXFP8 decode/user | Decode gain |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 372.66 | 545.92 | +46.49% | 382.00 | 555.54 | +45.43% |
+| 4 | 1,297.16 | 1,612.94 | +24.34% | 348.05 | 472.02 | +35.62% |
+| 8 | 2,289.00 | 3,293.11 | +43.87% | 315.87 | 440.55 | +39.47% |
+| 16 | 3,518.73 | 4,806.24 | +36.59% | 262.60 | 375.33 | +42.93% |
+| 32 | 5,195.70 | 8,142.52 | +56.72% | 201.60 | 302.23 | +49.92% |
+| 64 | 6,435.63 | 10,230.43 | +58.97% | 134.21 | 200.85 | +49.65% |
+
+### Qwen3.5-4B · TP1 · MXFP6
+
+| Concurrency | FP8 output | MXFP6 output | Output gain | FP8 decode/user | MXFP6 decode/user | Decode gain |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 208.67 | 333.91 | +60.02% | 211.87 | 340.72 | +60.82% |
+| 4 | 726.11 | 1,065.83 | +46.79% | 189.56 | 277.80 | +46.55% |
+| 8 | 1,257.19 | 1,844.06 | +46.68% | 169.17 | 245.52 | +45.13% |
+| 16 | 2,027.45 | 2,815.41 | +38.86% | 141.83 | 207.28 | +46.15% |
+| 32 | 2,833.66 | 4,094.76 | +44.50% | 104.14 | 148.24 | +42.35% |
+
+### Qwen3.5-27B · TP2 · MXFP6
+
+| Concurrency | FP8 output | MXFP6 output | Output gain | FP8 decode/user | MXFP6 decode/user | Decode gain |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 84.98 | 115.44 | +35.84% | 87.26 | 118.40 | +35.69% |
+| 4 | 285.62 | 406.90 | +42.46% | 75.92 | 110.08 | +44.99% |
+| 8 | 495.03 | 709.33 | +43.29% | 68.58 | 99.58 | +45.20% |
+| 16 | 670.26 | 1,024.99 | +52.92% | 60.13 | 82.50 | +37.20% |
+| 32 | 1,136.47 | 1,637.14 | +44.05% | 45.78 | 65.75 | +43.62% |
+
+### Qwen3.5-35B-A3B · TP2 · MXFP6
+
+| Concurrency | FP8 output | MXFP6 output | Output gain | FP8 decode/user | MXFP6 decode/user | Decode gain |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 294.02 | 406.93 | +38.40% | 308.71 | 419.29 | +35.82% |
+| 4 | 757.78 | 1,132.96 | +49.51% | 212.14 | 299.24 | +41.06% |
+| 8 | 1,116.99 | 1,699.59 | +52.16% | 163.24 | 229.13 | +40.36% |
+| 16 | 1,512.93 | 2,296.97 | +51.82% | 113.69 | 167.01 | +46.90% |
+| 32 | 1,964.48 | 3,450.46 | +75.64% | 79.88 | 125.51 | +57.12% |
+
 ## vLLM 0.34 throughput
 
 2B and 4B run on one GPU. The 27B and 35B models use two GPUs (TP2).

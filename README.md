@@ -13,71 +13,36 @@
   <img alt="vLLM" src="https://img.shields.io/badge/vLLM-0.33.0%20%7C%200.34.0-6C5CE7">
 </p>
 
-[Mach 0.4.0](https://github.com/troycheng/vllm-mach/releases/tag/v0.4.0) serves Qwen models on **RTX 5090 (SM120)** using vLLM 0.34.0 or 0.33.0. It combines model loading, fusion, recurrent state, attention and CUDA Graphs with the native kernels from [MXFP6 SM120 0.3.2](https://github.com/Nekofish-L/mxfp6_sm120/releases/tag/v0.3.2). Mach also supports existing 4B block-FP8 checkpoints.
+Mach accelerates Qwen inference on **RTX 5090 (SM120)**. It combines [native MXFP kernels](https://github.com/Nekofish-L/mxfp6_sm120) with vLLM model loading, attention, recurrent state updates and CUDA Graphs.
+
+## Qwen4-35B-A3B on two RTX 5090s
+
+Mach `main` adds **MXFP6 support for Qwen4** through two optimizations. It loads pre-tuned projection configurations for 16, 32 and 64 token rows and uses grouped CUTLASS for the first expert projection at 64 rows. The [integration](docs/native-mxfp6.md#qwen4-35b-a3b) requires a separate Qwen4 `0.34.0_opt` vLLM runner and an MXFP6 checkpoint.
 
 <!-- PERFORMANCE:BEGIN -->
-## Serving performance
+At 64 concurrent requests, the optimized MXFP6 deployment delivered **4,819 output tokens/s** versus **2,321** for vLLM block FP8 (**2.08×**). Per-user decode speed rose from **47.10 to 92.73 tokens/s**. Each request used 3,000 input and 1,000 output tokens.
 
-RTX 5090 · 3,000 input / 1,000 output tokens · output tokens/s.
+![Qwen4-35B-A3B TP2 output throughput from 1 to 64 concurrent requests, comparing vLLM FP8 with MXFP6](docs/assets/qwen4-35b-a3b-throughput.svg)
 
-### vLLM 0.34 throughput
+[Throughput and per-user decode speed](docs/performance.md#qwen4-35b-a3b) · [Prefill, decode and precision](docs/native-mxfp6.md#qwen4-measurements)
 
-2B and 4B run on one GPU. The 27B and 35B models use two GPUs (TP2).
+## Qwen3.5 at 32 concurrent requests
 
-| Model / profile | SSM | Concurrency | vLLM 0.33 | vLLM 0.34 | Change |
-|---|---|---:|---:|---:|---:|
-| Qwen3.5-2B MXFP8 | FP32 | c16 | 5,157.45 | 5,161.78 | +0.08% |
-| Qwen3.5-2B MXFP8 | FP32 | c64 | 9,840.45 | 9,865.12 | +0.25% |
-| Qwen3.5-4B MXFP8 | FP32 | c16 | 2,684.51 | 2,777.18 | +3.45% |
-| Qwen3.5-4B MXFP8 | FP32 | c64 | 4,796.72 | 4,933.82 | +2.86% |
-| Qwen3.5-4B block-FP8 | FP32 | c32 | 3,008.32 | 3,064.28 | +1.86% |
-| Qwen3.8-27B Dense MXFP6 FULL | FP16 | c32 | 1,727.78 | 1,726.29 | -0.09% |
-| Qwen3.5-35B-A3B MXFP6 | FP16 | c32 | 3,362.91 | 3,354.01 | -0.26% |
-| Qwen3.5-35B-A3B MXFP6 compact | FP32 | c128 | 4,902.56 | 4,915.76 | +0.27% |
+Output tokens/s on RTX 5090 with 3,000 input and 1,000 output tokens per request. These deployment tests compare stock vLLM 0.35.0 FP8 with optimized vLLM 0.34.0.
 
-[Measurements and precision](docs/performance.md#vllm-034-throughput)
+| Model | GPUs | Optimized format | vLLM FP8 | Optimized | Gain |
+|---|---:|---|---:|---:|---:|
+| Qwen3.5-2B | 1 | MXFP8 | 5,195.70 | 8,142.52 | **+56.7%** |
+| Qwen3.5-4B | 1 | MXFP6 | 2,833.66 | 4,094.76 | **+44.5%** |
+| Qwen3.5-27B | 2 | MXFP6 | 1,136.47 | 1,637.14 | **+44.1%** |
+| Qwen3.5-35B-A3B | 2 | MXFP6 | 1,964.48 | 3,450.46 | **+75.6%** |
 
-### vLLM 0.33.0 concurrency curves
-
-FP32 recurrent state is the default. The performance report includes optional BF16/FP16 state configurations and precision against BF16.
-
-#### Qwen3.5-2B · MXFP8
-
-![Qwen3.5-2B throughput](docs/assets/qwen35-2b-vllm033-throughput.svg)
-
-[Data and precision](docs/performance.md#qwen35-2b) · [Run this profile](docs/mxfp8-2b-champion.md)
-
-#### Qwen3.5-4B · MXFP8
-
-![Qwen3.5-4B throughput](docs/assets/qwen35-4b-vllm033-throughput.svg)
-
-[Data and precision](docs/performance.md#qwen35-4b) · [Run this profile](docs/mxfp8-champion.md)
-
-#### Qwen3.5-4B · block-FP8
-
-![Qwen3.5-4B block-FP8 throughput](docs/assets/qwen35-4b-block-fp8-vllm033-throughput.svg)
-
-[Data and precision](docs/performance.md#qwen35-4b-block-fp8) · [Run this profile](docs/fp8-profile.md)
-
-#### Qwen3.8-27B Dense · MXFP6
-
-![Qwen3.8-27B Dense throughput](docs/assets/qwen38-27b-vllm033-throughput.svg)
-
-[Data and precision](docs/performance.md#qwen38-27b) · [Run this profile](docs/installation.md)
-
-#### Qwen3.5-35B-A3B MoE · MXFP6
-
-![Qwen3.5-35B-A3B MoE throughput](docs/assets/qwen35-35b-a3b-vllm033-throughput.svg)
-
-[Data and precision](docs/performance.md#qwen35-35b-a3b) · [Run this profile](docs/qwen35-moe.md)
-
-[Historical vLLM 0.29 FP8/NVFP4 comparisons](docs/performance-vllm029.md)
-
+[All Qwen3.5 measurements](docs/performance.md#qwen35-deployments) · [v0.4.0 benchmarks](docs/performance.md#vllm-034-throughput) · [FP8 and NVFP4 comparisons](docs/performance-vllm029.md)
 <!-- PERFORMANCE:END -->
 
-## Choose and run a profile
+## Run a released profile
 
-Use Linux x86-64, Python 3.12, Docker Buildx and the NVIDIA container runtime. See [runtime versions](docs/installation.md#runtime-versions).
+[Mach v0.4.0](https://github.com/troycheng/vllm-mach/releases/tag/v0.4.0) predates the Qwen4 integration. It ships the five Qwen3.x profiles below for vLLM 0.34.0 and 0.33.0. Use Linux x86-64, Python 3.12, Docker Buildx and the NVIDIA container runtime. See [runtime versions](docs/installation.md#runtime-versions).
 
 ```bash
 git clone --branch v0.4.0 --depth 1 https://github.com/troycheng/vllm-mach.git
@@ -92,7 +57,7 @@ cd vllm-mach
 | Qwen3.8-27B MXFP6 | `deploy/Dockerfile` | `vllm-mach-serve` | [Install and launch](docs/installation.md) |
 | Qwen3.5-35B-A3B MXFP6 | `deploy/Dockerfile` | `vllm-mach-serve` | [MoE setup](docs/qwen35-moe.md) |
 
-For example, build the shared MXFP8 image and run a [prepared 2B checkpoint](docs/mxfp8-2b-model.md):
+Build the shared MXFP8 image and run a [prepared 2B checkpoint](docs/mxfp8-2b-model.md).
 
 ```bash
 docker buildx build --load --build-arg MAX_JOBS=2 \
@@ -106,32 +71,16 @@ docker run --rm --gpus '"device=0"' --ipc=host -p 8000:8000 \
   --attention-backend TRITON_ATTN --ssm-dtype float32 --hybrid-head
 ```
 
-`--attention-backend TRITON_ATTN` selects the measured 2B path. Use the 2B entrypoint shown above; the shared image defaults to 4B. The server provides an OpenAI-compatible API at `/v1`; `/v1/models` lists the served model name.
-
-This example selects the 2B FP32 default and headgraph ON. Optional BF16 state uses `--ssm-dtype bfloat16`; the headgraph environment variable is independent of the state dtype. Native MXFP6 selects Dense or MoE from `config.json`; append `--fp16-ssm` for FP16 recurrent state. For block-FP8, use `--features n64 ordered silu fa2`. The linked guides include checkpoint preparation and benchmark commands.
-
-`--hybrid-head` supports greedy and eligible unseeded top-k sampling, with optional top-p and presence-only penalties. Other sampling requests use the original sampler. See [sampling support and numerical behavior](docs/lm-head-sampling.md).
-
-## What the selected profiles include
-
-| Profile | Implemented optimizations | Details |
-|---|---|---|
-| 2B MXFP8 | Native projections; BF16 BA M1–8/M16; ordered FP32 GDN with mixed D1–160; pinned reset-ID uploads; FULL16/FULL24 PDL; padded piecewise graphs through 2048 tokens; Triton attention; K128 hybrid greedy head | [Champion components](docs/mxfp8-2b-champion.md#champion-components) |
-| 4B MXFP8 | Dual-activation MLP/QKVZ; M64 pipeline variant; BF16 BA GEMV; ordered GDN; parallel QKVZ/BA; FP8 KV; coarse/refined head; fixed compilation and graph routing | [Complete profile](docs/mxfp8-champion.md#required-parts) |
-| 4B block-FP8 | N64 GEMM tiles; ordered low-M GEMM; fused SiLU quantization; mixed FA2; matched RMS compilation choices | [Block-FP8 profile](docs/fp8-profile.md) |
-| 27B Dense MXFP6 | Native W6A8; compact greedy sampling; TP2 AllReduce/residual/RMSNorm and activation fusion; persistent GDN; BA overlap; lossless and owner prefill | [Configuration breakdown](docs/dense-gains-aligned-baseline-20260920.md) |
-| 35B-A3B MoE MXFP6 | Grouped experts; prefill/decode graphs; compact greedy sampling; fused TP2 communication; GDN integration; projection dispatch at selected row counts from 32 to 160; optional compact expert scheduling at 97–160 rows | [MoE guide and measurements](docs/qwen35-moe.md#compact-moe-at-high-token-counts) |
+The shared image defaults to 4B. The 2B entrypoint above uses Triton attention, FP32 recurrent state and the [hybrid sampling head](docs/lm-head-sampling.md). Query `/v1/models` for the model name to use with the OpenAI-compatible API.
 
 ## Documentation
 
-- [Performance](docs/performance.md): throughput, latency, configurations and precision.
-- [Guide index](docs/README.md): installation, model preparation, operator details and development.
-- [vLLM 0.29 MXFP8 benchmark](docs/mxfp8-benchmark.md) compares SSM and KV formats against block-FP8.
-- [Shared GDN/Mamba runtime](docs/gdn-runtime.md): quantization-independent optimizations, model/path admission and NVFP4 validation.
-- [Releases](https://github.com/troycheng/vllm-mach/releases): packages and release notes.
-
-The block-FP8 linear work is also submitted in [vLLM PR #60385](https://github.com/vllm-project/vllm/pull/60385). Mixed FA2 builds on [LiRunGuo's PR #58013](https://github.com/vllm-project/vllm/pull/58013); SiLU quantization work relates to [PR #45055](https://github.com/vllm-project/vllm/pull/45055). Mach includes its integrations directly.
+- [Installation, checkpoint preparation and development](docs/README.md)
+- [Throughput and precision by model](docs/performance.md) · [vLLM 0.33 concurrency curves](docs/performance.md#vllm-0330-concurrency-curves)
+- [Shared GDN/Mamba runtime](docs/gdn-runtime.md) · [SSM and KV format benchmarks](docs/mxfp8-benchmark.md)
+- [Block-FP8 integrations](docs/fp8-profile.md) · [Upstream linear kernel PR](https://github.com/vllm-project/vllm/pull/60385)
+- [Packages and release notes](https://github.com/troycheng/vllm-mach/releases)
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for performance and correctness evidence expected with changes. [Apache-2.0](LICENSE); derived notices are in [NOTICE](NOTICE). External components retain their own licenses. This project is independent of the vLLM project.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for performance and correctness requirements. Mach is an independent project licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for third-party credits and licenses.

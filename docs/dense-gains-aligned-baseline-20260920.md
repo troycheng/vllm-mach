@@ -1,8 +1,6 @@
-# Dense throughput gains: aligned MXFP6 baseline
+# Qwen3.8-27B Dense on vLLM 0.29
 
-The table starts from the measured, aligned MXFP6 baseline and calculates each increment against the immediately preceding displayed row using unrounded throughput. No new benchmarks were run. Other rows retain measurements from the original Mach profiles, with differences in compilation, attention, scheduling, GPU pairs, and measurement batches. These are configuration-level ratios, not isolated causal gains. Each configuration was measured in a single sweep with unlocked GPU clocks.
-
-Each cell shows **gain over the previous row / total gain over the user-hosted open-source vLLM 0.29.0 FP8 service**. Incremental gain is `(current throughput / previous throughput - 1) × 100%`. The first row has no predecessor, shown as “—”. The mean is the equally weighted average of the four concurrency-specific gains, not the difference between rounded mean percentages.
+Each cell shows the gain over the previous row followed by the gain over the vLLM 0.29 FP8 deployment. The mean weights each concurrency equally. The September 2026 sweeps used different compilation, attention and scheduling settings, so increments compare complete configurations.
 
 | Configuration | c4 | c16 | c24 | c32 | Mean |
 |---|---:|---:|---:|---:|---:|

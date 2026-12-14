@@ -59,12 +59,3 @@ def validate(data):
 if __name__ == '__main__':
     data = json.loads(Path(__file__).with_name('serving-results-20260909.json').read_text())
     validate(data)
-    report = Path(__file__).resolve().parents[1] / 'benchmarks.md'
-    text = report.read_text()
-    for run in data['runs']:
-        c, a = run['contract'], run['aggregate']
-        row = (f"| {c['input_tokens']} / {c['output_tokens']} | {c['max_concurrency']} | "
-               f"{c['num_prompts']} | {a['duration_s']:.2f} | {a['output_throughput_tokens_per_s']:.2f} | "
-               f"{a['mean_tpot_ms']:.2f} | {a['p99_ttft_ms']:.2f} |")
-        assert row in text, ('Release table differs from data', row)
-    print('Release table matches the checked data')

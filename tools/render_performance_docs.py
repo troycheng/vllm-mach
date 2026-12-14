@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render model-level serving tables and plots from checked-in measurements."""
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -262,9 +263,88 @@ def vllm034_table():
     return '\n'.join(lines)
 
 
-def migration_markdown(data, native=False, release_table=None):
+def deployment_results():
+    models = {}
+    with (DATA / 'serving-dec-2026.csv').open(newline='') as source:
+        for row in csv.DictReader(source):
+            title, fmt, tp = row['model'], row['format'], int(row['tp'])
+            model = models.setdefault(title, dict(title=title, fmt=fmt, tp=tp, points=[]))
+            c = int(row['concurrency'])
+            points = model['points']
+            if (fmt, tp) != (model['fmt'], model['tp']) or c <= (points[-1]['c'] if points else 0):
+                raise ValueError(f'Inconsistent deployment or unordered concurrency for {title} c{c}')
+            output, optimized, decode, optimized_decode = (
+                float(row[key]) for key in ('fp8_output_tps', 'optimized_output_tps',
+                                            'fp8_decode_tps_per_user', 'optimized_decode_tps_per_user'))
+            if not all(math.isfinite(v) and v > 0 for v in (output, optimized, decode, optimized_decode)):
+                raise ValueError(f'Invalid throughput for {title} c{c}')
+            points.append(point(c, output, optimized, fp8_decode=decode, optimized_decode=optimized_decode))
+    return models
+
+
+def deployment_overview(models):
+    q4 = next(p for p in models['Qwen4-35B-A3B']['points'] if p['c'] == 64)
+    lines = [f"At 64 concurrent requests, the optimized MXFP6 deployment delivered **{q4['selected_tps']:,.0f} output tokens/s** "
+             f"versus **{q4['baseline_tps']:,.0f}** for vLLM block FP8 "
+             f"(**{q4['selected_tps'] / q4['baseline_tps']:.2f}×**). "
+             f"Per-user decode speed rose from **{q4['fp8_decode']:.2f} to {q4['optimized_decode']:.2f} tokens/s**. "
+             "Each request used 3,000 input and 1,000 output tokens.", '',
+             '![Qwen4-35B-A3B TP2 output throughput from 1 to 64 concurrent requests, comparing vLLM FP8 with MXFP6]'
+             '(docs/assets/qwen4-35b-a3b-throughput.svg)', '',
+             '[Throughput and per-user decode speed](docs/performance.md#qwen4-35b-a3b) · '
+             '[Prefill, decode and precision](docs/native-mxfp6.md#qwen4-measurements)', '',
+             '## Qwen3.5 at 32 concurrent requests', '',
+             'Output tokens/s on RTX 5090 with 3,000 input and 1,000 output tokens per request. '
+             'These deployment tests compare stock vLLM 0.35.0 FP8 with optimized vLLM 0.34.0.', '',
+             '| Model | GPUs | Optimized format | vLLM FP8 | Optimized | Gain |',
+             '|---|---:|---|---:|---:|---:|']
+    for name, model in models.items():
+        if name.startswith('Qwen3.5-'):
+            p = next(p for p in model['points'] if p['c'] == 32)
+            lines.append(f"| {name} | {model['tp']} | {model['fmt']} | {p['baseline_tps']:,.2f} | "
+                         f"{p['selected_tps']:,.2f} | **{p['gain_pct']:+.1f}%** |")
+    lines += ['', '[All Qwen3.5 measurements](docs/performance.md#qwen35-deployments) · '
+              '[v0.4.0 benchmarks](docs/performance.md#vllm-034-throughput) · '
+              '[FP8 and NVFP4 comparisons](docs/performance-vllm029.md)']
+    return '\n'.join(lines)
+
+
+def deployment_table(model):
+    fmt = model['fmt']
+    lines = [f'| Concurrency | FP8 output | {fmt} output | Output gain | FP8 decode/user | {fmt} decode/user | Decode gain |',
+             '|---:|---:|---:|---:|---:|---:|---:|']
+    for p in model['points']:
+        decode_gain = 100 * (p['optimized_decode'] / p['fp8_decode'] - 1)
+        lines.append(f"| {p['c']} | {p['baseline_tps']:,.2f} | {p['selected_tps']:,.2f} | {p['gain_pct']:+.2f}% | "
+                     f"{p['fp8_decode']:,.2f} | {p['optimized_decode']:,.2f} | {decode_gain:+.2f}% |")
+    return lines + ['']
+
+
+def deployment_report(models):
+    lines = ['## Qwen4-35B-A3B', '',
+             'The [December 2026 measurements](data/serving-dec-2026.csv) compare two complete TP2 deployments on a pair of RTX 5090s. '
+             'The block-FP8 baseline uses `vllm/vllm-openai:qwen4` with MTP and prefix caching disabled.', '',
+             'Output is aggregate throughput across requests. Decode/user is the per-user speed during decoding. '
+             'Both are in tokens/s. Gains use the displayed rates.', '']
+    lines += deployment_table(models['Qwen4-35B-A3B'])
+    lines += ['[Qwen4 runner integration](native-mxfp6.md#qwen4-35b-a3b) · '
+              '[Prefill, decode and KL against BF16](native-mxfp6.md#qwen4-measurements)', '',
+              '## Qwen3.5 deployments', '',
+              'The FP8 baseline uses `vllm/vllm-openai:v0.35.0`. The optimized deployment uses vLLM 0.34.0 '
+              'with quantized SSM state. It includes 4B MXFP6 and Qwen3.5-27B. The [release tests](#vllm-034-throughput) '
+              'use 4B MXFP8 or block FP8 and Qwen3.8-27B.', '']
+    for name, model in models.items():
+        if name.startswith('Qwen3.5-'):
+            lines += [f"### {name} · TP{model['tp']} · {model['fmt']}", '']
+            lines += deployment_table(model)
+    return lines
+
+
+def migration_markdown(data, native=False, release_table=None, deployments=None):
     lines = ['# Model serving performance', '',
              'RTX 5090 · 3,000 input / 1,000 output tokens · output tokens/s.', '']
+    if deployments:
+        lines += deployment_report(deployments)
     if release_table:
         base = 'https://github.com/troycheng/vllm-mach/blob/v0.4.0/docs/' if native else ''
         lines += ['## vLLM 0.34 throughput', '', release_table, '',
@@ -531,7 +611,7 @@ def plots(data, dest, preview_dir=None):
         ax.legend(frameon=False,fontsize=10,loc='lower left',bbox_to_anchor=(0,1.005),
                   ncols=len(series),borderaxespad=0)
         fig.suptitle(f"{m['title']} — throughput",fontsize=18,fontweight='bold',x=.09,ha='left',y=.975)
-        caption = f'{runtime_caption(data)} · ' if data.get('runtime') else 'Mach: '
+        caption = f'{runtime_caption(data)} · ' if data.get('runtime') else data.get('caption', 'Mach: ')
         fig.text(.09,.89,f"{caption}{m['tp']} × RTX 5090 · TP{m['tp']} · 3,000 input / 1,000 output tokens",fontsize=10,color=CHART_THEME['muted'][0])
         fig.subplots_adjust(left=.09,right=.985,bottom=.14,top=.78)
         save(fig,asset_name(data,m,'throughput'))
@@ -620,17 +700,29 @@ def main():
     selected_data = args.migration_data or published_data
     data=migration_data(selected_data) if current else dataset()
     release_table = vllm034_table() if current and selected_data.resolve() == published_data else None
+    deployments = deployment_results() if release_table else None
     output_suffix=data.get('asset_suffix','')
     with TemporaryDirectory() as tmp:
         rendered=Path(tmp)
         plots(data,rendered,args.preview_dir)
+        deployment_charts = []
+        if deployments:
+            qwen4 = dict(deployments['Qwen4-35B-A3B'], id='qwen4-35b-a3b',
+                         series=[('vLLM block FP8', 'baseline_tps', 'fp8', ''),
+                                 ('Optimized MXFP6', 'selected_tps', 'full', '')])
+            serving_charts = dict(models=[qwen4], caption='December 2026 · ')
+            plots(serving_charts, rendered, args.preview_dir)
+            deployment_charts = chart_names(serving_charts)
         for root,native in [(ROOT,False)]+([(args.mirror,True)] if args.mirror and current else []):
             exported = dict(data)
+            results = None if native else deployments
             targets={root/f'docs/data/model-performance{output_suffix}.json':json.dumps(exported,indent=2)+'\n',
-                     root/('docs/performance.md' if current else 'docs/performance-vllm029.md'):migration_markdown(data,native,release_table) if current else markdown(data,native)}
+                     root/('docs/performance.md' if current else 'docs/performance-vllm029.md'):migration_markdown(data,native,release_table,results) if current else markdown(data,native)}
             if current:
-                targets[root/'README.md'] = update_readme((root/'README.md').read_text(), readme_performance(data, native, release_table))
-            targets.update({root/'docs/assets'/name:(rendered/name).read_text() for name in chart_names(data)})
+                section = deployment_overview(results) if results else readme_performance(data, native, release_table)
+                targets[root/'README.md'] = update_readme((root/'README.md').read_text(), section)
+            names = chart_names(data) + ([] if native else deployment_charts)
+            targets.update({root/'docs/assets'/name:(rendered/name).read_text() for name in names})
             if args.check:
                 for path,text in targets.items():assert path.read_text()==text,path
             else:
@@ -638,7 +730,7 @@ def main():
                 for stem in (() if current else ('model-throughput','model-gains')):
                     for suffix in ('.svg','.png'):
                         (root/'docs/assets'/f'{stem}{suffix}').unlink(missing_ok=True)
-    print(migration_markdown(data, release_table=release_table) if current else overview(data))
+    print(migration_markdown(data, release_table=release_table, deployments=deployments) if current else overview(data))
 
 
 if __name__=='__main__':
