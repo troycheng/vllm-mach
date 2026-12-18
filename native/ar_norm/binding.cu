@@ -17,8 +17,8 @@ void run(const at::Tensor& hidden, const at::Tensor& residual,
   const auto* properties = at::cuda::getDeviceProperties(hidden.get_device());
   TORCH_CHECK(properties->major == 12 && properties->minor == 0,
               "mach_norm_quant.run requires an SM120 GPU");
-  TORCH_CHECK(hidden.size(0) > 0 && hidden.size(0) <= 32 && rank >= 0 && rank < 2,
-              "mach_norm_quant.run requires 1 <= M <= 32 and TP2 rank in [0, 1]");
+  TORCH_CHECK(hidden.size(0) > 0 && hidden.size(0) <= ar::kMaxMxfp8Rows && rank >= 0 && rank < 2,
+              "mach_norm_quant.run requires 1 <= M <= 50 and TP2 rank in [0, 1]");
   for (const auto& tensor : {hidden, residual, gamma, norm, residual_out}) {
     TORCH_CHECK(tensor.device() == hidden.device() && tensor.is_contiguous(),
                 "mach_norm_quant.run BF16 tensors must be contiguous and on hidden's device");
@@ -73,6 +73,7 @@ TORCH_LIBRARY(mach_norm_quant, m) {
   m.def("run(Tensor hidden, Tensor residual, Tensor gamma, Tensor workspace, "
         "Tensor(a!) norm, Tensor(b!) residual_out, Tensor(c!) quant, Tensor(d!) scales, "
         "int rank, float eps, bool fused) -> ()");
+  m.def("max_rows() -> int", []() -> int64_t { return ar::kMaxMxfp8Rows; });
   m.def("abi() -> str", []() { return std::string("ar-norm-mxfp8-v1"); });
 }
 TORCH_LIBRARY_IMPL(mach_norm_quant, CUDA, m) {

@@ -16,13 +16,15 @@ The installed package is `vllm-mach-ar-norm`, with native ABI `ar-norm-mxfp8-v1`
 
 `vllm-mach-serve` enables this producer for Dense by default. `--no-fused-ar-quant` disables only this producer; `--no-fused-ar-norm` also disables it. Direct Python users can set `VLLM_MACH_FUSED_AR_QUANT=auto|0|1` (default `auto`). Eligible calls require the prepared native MXFP6 MLP/GDN producers, the existing BF16/SM120/TP2/PP1 Dense manual AR path, hidden size 5120, `CompilationMode.NONE`, and a TRTLLM AllReduce workspace.
 
-Only pure decode at physical M2/4/8/16/24/32 uses the new path. At Python dispatch/capture, metadata must describe a matching decode batch; CUDA Graph replay then retains that captured sequence, including any padded rows. M1, prefill, mixed or speculative batches, other shapes and unavailable workspaces retain the original method. MoE and compiled model paths remain unchanged. This does not impose a request-concurrency limit or reduce KV capacity; larger physical batches use the original kernels. The validated Dense model prepares 64 layers: 47 GDN input boundaries plus 64 post-attention boundaries. First-layer input and full-attention input normalization retain their existing paths.
+The default profile uses this path for pure decode at physical M2/4/8/16/24/32. With larger decode graphs, Dense TP2 with FP32 recurrent state can also use M33–50 when the AR extension exposes `max_rows()` and GDN BA overlap is enabled. FP16 state keeps its existing dispatch. These rows use the original GDN output norm and projection. The launcher keeps its 32-request default.
+
+Dispatch uses the physical batch size, including CUDA Graph padding. Prefill, mixed and speculative batches keep the original method. The dense path fuses 47 GDN input and 64 post-attention boundaries. The first layer and full attention keep their input normalization.
 
 BF16 normalized output remains available to GDN's BA projection. Codes/scales are passed explicitly to the QKV consumer after BA is launched, preserving overlap and stream ordering. No activation-address cache or new shared activation buffer is introduced. The collective uses vLLM's existing serialized-worker workspace contract.
 
 ## Numerical evidence
 
-The installed kernel header is identical to the precision-tested implementation. Real layer inputs at M4/M32 and row slices for M1/2/8/16/24 passed byte comparisons for residuals, normalized BF16 values, FP8 codes, full packed scale buffers and W6A8 results. Changed-input CUDA Graph replay and poisoned scale padding are included. The original memory-sanitizer check reported zero kernel memory errors on both ranks.
+The M33–50 extension changes the native row limit and retains the arithmetic used for the original M1–32 checks. Real layer inputs at M4/M32 and row slices for M1/2/8/16/24 passed byte comparisons for residuals, normalized BF16 values, FP8 codes, full packed scale buffers and W6A8 results. Changed-input CUDA Graph replay and poisoned scale padding are included. The original memory-sanitizer check reported zero kernel memory errors on both ranks.
 
 The fixed four-domain suite has 256 queries and 10,479 target-token logprobs per physical-row setting. With FP32 SSM and the BF16 head, the fusion had zero differences from the prior exact-producer champion. Query-mean MAE against the archived, shape-matched BF16 reference was 0.0855531417 at M4 and 0.0913294934 at M32. These precision results are reused because the numerical kernel is unchanged; this is not a new BF16 run. It does not establish bitwise equivalence for arbitrary models or a new application-level accuracy score.
 
@@ -37,6 +39,10 @@ The target CUDA environment built and installed both wheels. The installed primi
 [Machine-readable aggregate results](data/ar-norm-mxfp8-20260920.json) contain the contract, both loading orders, scored times and reused precision evidence.
 
 ## Higher concurrency
+
+For larger workloads, set `--max-num-seqs` and include the desired physical sizes in `cudagraph_capture_sizes` under `FULL_DECODE_ONLY`. The prebuilt AR extension must report the requested size via `torch.ops.mach_norm_quant.max_rows()`. Rebuild `ar_norm` with the installation command above to enable the new rows. A graph padded to M56 still follows the original path.
+
+### Earlier capacity checks with M32 fusion
 
 A dedicated 48-request, 3k/1k compatibility run completed all 48,000 output tokens, with actual decode concurrency 48 for 909 steps per rank. It used a 10 GiB KV budget per rank, retained the same 32 replica layers, and exercised the original path above M32. It recorded two preemptions, so this is not a zero-preemption claim or a c48 throughput comparison. The diagnostic's extra zero-preemption assertion failed after generation; the completed-output and dispatch records are preserved.
 

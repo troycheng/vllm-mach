@@ -181,7 +181,7 @@ def main() -> None:
         "--gdn-ba-overlap",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Overlap BA with QKV/conv at M16/24/32 (default on)",
+        help="Overlap BA with QKV/conv at M16/24/32 and M33-50 with Dense TP2 AR fusion (default on)",
     )
     parser.add_argument(
         "--moe-high-m-compact",

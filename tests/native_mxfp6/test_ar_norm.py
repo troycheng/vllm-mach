@@ -232,7 +232,7 @@ def test_workspace_rejection_uses_original_keyword_contract(monkeypatch):
     hidden = torch.zeros(2, 5120, dtype=torch.bfloat16)
     residual = torch.zeros_like(hidden)
     layer = types.SimpleNamespace(layer_type="full_attention")
-    monkeypatch.setattr(ar_norm, "decode_supported", lambda value, prefix=None: value is hidden)
+    monkeypatch.setattr(ar_norm, "decode_supported", lambda value, prefix=None, rows=(): value is hidden)
     monkeypatch.setattr(ar_norm, "_workspace", lambda _: None)
     assert (
         ar_norm._forward(
@@ -295,3 +295,60 @@ def test_gdn_quantized_handoff_uses_projected_qkv_not_original(monkeypatch):
                                  torch.zeros(rows, hidden, dtype=torch.bfloat16), quantized=(codes, scales))
     assert output.shape == (rows, heads * 128)
     assert calls == [(codes, scales, projection)]
+
+
+def test_extra_rows_follow_the_installed_extension_and_dense_overlap(monkeypatch):
+    from vllm_mach.mxfp6 import ar_norm
+
+    attention = types.SimpleNamespace(get_state_dtype=lambda: (torch.bfloat16, torch.float32))
+    dense = types.SimpleNamespace(layer_type="linear_attention", linear_attn=attention)
+    full = types.SimpleNamespace(layer_type="full_attention")
+    ops = types.SimpleNamespace()
+    monkeypatch.setattr(torch.ops, "mach_norm_quant", ops, raising=False)
+    monkeypatch.setenv("VLLM_MACH_GDN_BA_OVERLAP", "1")
+    assert ar_norm._extended_rows([dense]) == ()  # Installed v1 without max_rows.
+    ops.max_rows = lambda: 36
+    assert ar_norm._extended_rows([dense, full]) == (33, 34, 35, 36)
+    ops.max_rows = lambda: 64
+    assert ar_norm._extended_rows([dense]) == tuple(range(33, 51))
+    assert ar_norm._extended_rows([full]) == ()
+    attention.get_state_dtype = lambda: (torch.bfloat16, torch.float16)
+    assert ar_norm._extended_rows([dense]) == ()
+    attention.get_state_dtype = lambda: (torch.bfloat16, torch.bfloat16)
+    assert ar_norm._extended_rows([dense]) == tuple(range(33, 51))
+    monkeypatch.setenv("VLLM_MACH_GDN_BA_OVERLAP", "0")
+    assert ar_norm._extended_rows([dense]) == ()
+
+
+@pytest.mark.parametrize("m", [32, 33, 40, 48, 50, 51])
+def test_dense_decode_keeps_the_original_gdn_output(monkeypatch, m):
+    from vllm_mach.mxfp6 import ar_norm, gdn_decode, gdn_output
+
+    extra = tuple(range(33, 51))
+    rows = ar_norm._ROWS + extra
+    md = _metadata(m, non_spec_state_indices_tensor=object())
+    _forward_context(monkeypatch, md)
+    assert ar_norm.decode_supported(_Input(m), "dense", rows) == (m <= 50)
+
+    def select(**kw):
+        return gdn_decode.select_path(
+            m, torch.float32, md, persistent=False, overlap=True, **kw
+        )
+
+    assert select() == ("overlap" if m == 32 else None)
+    assert select(extra_rows=extra) == ("overlap" if m <= 50 else None)
+    md.num_prefills = 1
+    assert not ar_norm.decode_supported(_Input(m), "dense", rows)
+    assert select(extra_rows=extra) is None
+
+    if 33 <= m <= 50:
+        core = torch.empty((m, 24, 128))
+        gate = torch.empty((m, 3072))
+        calls = []
+        layer = types.SimpleNamespace(
+            _mach_gdn_output_fused=True, _mach_gdn_extra_rows=extra,
+            _rms_norm_gated_cuda=lambda *args: calls.append("original norm"),
+            out_proj=lambda x: (x, None),
+        )
+        assert gdn_output.project(layer, core, gate).shape == (m, 3072)
+        assert calls == ["original norm"]
