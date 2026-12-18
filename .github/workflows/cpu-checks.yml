@@ -31,6 +31,7 @@ jobs:
           tests/test_stack_cpu.py
           tests/test_teacher_decode_cpu.py
           tests/test_mxfp8_deploy.py
+          tests/test_mxfp8_down_workspace_cpu.py
           tests/test_mxfp8_flashinfer_layout_cpu.py
           tests/test_mxfp8_2b_gdn_norm_tile_cpu.py
           tests/test_mxfp8_2b_gdn_prefill_plan_cpu.py

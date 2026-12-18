@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import os
 from functools import lru_cache
+from threading import Lock
 
 import torch
 from vllm.model_executor.kernels.linear.mxfp8.Mxfp8LinearKernel import (
@@ -71,6 +72,35 @@ def _require_pdl_runtime():
             "and MXFP8_LIBRARY_PATH")
 
 
+# Graphs retain raw pointers. Keep the warmup and capture lanes alive for the
+# worker's lifetime and leave any extra streams on the native allocator.
+_DOWN_WORKSPACES = {}
+_DOWN_LOCK = Lock()
+
+
+def _down_gemm(a, weight, scales, weight_scale):
+    ops = torch.ops.mxfp8_sm120
+    m = a.shape[0]
+    with torch.cuda.device(a.device):
+        stream = torch.cuda.current_stream()
+        with _DOWN_LOCK:
+            lanes = _DOWN_WORKSPACES.setdefault(a.device, {})
+            rows = lanes.get(stream)
+            if rows is None or m not in rows:
+                if (torch.cuda.is_current_stream_capturing()
+                        or (rows is None and len(lanes) >= 2)):
+                    return ops.gemm(a, weight, scales, weight_scale)
+                out = torch.empty((m, weight.shape[0]), device=a.device,
+                                  dtype=torch.bfloat16)
+                workspace = ops.allocate_workspace(
+                    a, weight, scales, weight_scale, out, -1, 1, 1, 0)
+                lanes.setdefault(stream, {})[m] = workspace
+            else:
+                workspace = rows[m]
+                out = None
+    return ops.gemm(a, weight, scales, weight_scale, out, workspace)
+
+
 def _packed_gemm(a, weight, scales, weight_scale, *, tune=False):
     if _backend() == "flashinfer":
         import flashinfer
@@ -83,6 +113,8 @@ def _packed_gemm(a, weight, scales, weight_scale, *, tune=False):
     if _pdl_enabled(a.shape[0]):
         _require_pdl_runtime()
         return torch.ops.mxfp8_sm120.gemm_pdl(a, weight, scales, weight_scale)
+    if 49 <= a.shape[0] <= 64 and weight.shape == (2048, 6144):
+        return _down_gemm(a, weight, scales, weight_scale)
     return torch.ops.mxfp8_sm120.gemm(a, weight, scales, weight_scale)
 
 
