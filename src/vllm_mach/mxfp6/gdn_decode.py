@@ -2,7 +2,8 @@
 """Native TP2 GDN and optional Qwen3.5-4B MXFP8 TP1 decode paths.
 
 Persistent uses FP32 or FP16 SSM at physical M1/2/4/8. BA overlap uses M16/24/32
-with FP32 or FP16 SSM. Prefill, speculative, mixed and unsupported calls
+with FP32 or FP16 SSM, plus M33-50 for fused Dense TP2 with FP32 state.
+Prefill, speculative, mixed and unsupported calls
 retain the original vLLM method. Shared persistent scratch assumes vLLM's
 serialized worker execution, including CUDA Graph replay.
 Set VLLM_MACH_GDN_TP1=1 to test the TP1 adapter; TP2 behavior is unchanged.
@@ -83,7 +84,7 @@ def stats() -> dict:
     return dict(_STATS, legacy=receipt())
 
 
-def select_path(rows, state_dtype, metadata, *, persistent, overlap):
+def select_path(rows, state_dtype, metadata, *, persistent, overlap, extra_rows=()):
     if (
         metadata is None
         or metadata.spec_sequence_masks is not None
@@ -102,7 +103,7 @@ def select_path(rows, state_dtype, metadata, *, persistent, overlap):
         return "persistent"
     if (
         overlap
-        and rows in OVERLAP_ROWS
+        and (rows in OVERLAP_ROWS or rows in extra_rows)
         and state_dtype in (torch.float16, torch.float32)
     ):
         return "overlap"
@@ -173,7 +174,8 @@ def _forward(layer, original, persistent, aux, hidden_states, quantized=None):
         return original(hidden_states)
     conv, state = layer.kv_cache
     path = select_path(
-        rows, state.dtype, md, persistent=persistent, overlap=aux is not None
+        rows, state.dtype, md, persistent=persistent, overlap=aux is not None,
+        extra_rows=getattr(layer, "_mach_gdn_extra_rows", ()),
     )
     if path is None or conv.dtype != torch.bfloat16:
         return original(hidden_states)

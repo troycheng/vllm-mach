@@ -22,6 +22,8 @@ namespace flashinfer {
 
 namespace trtllm_allreduce_fusion {
 
+constexpr int kMaxMxfp8Rows = 50;
+
 using flashinfer::QuantizationSFLayout;
 
 namespace details {
@@ -1855,8 +1857,8 @@ cudaError_t allreduce_fusion_kernel_launcher(AllReduceFusionParams<T> const& par
   }
   if constexpr (GetQuantType<Pattern> == QuantType::kMXFP8) {
     FLASHINFER_CHECK(params.hidden_dim == 5120, "MXFP8 prototype requires H=5120");
-    FLASHINFER_CHECK(oneshot && token_num <= 32 && token_num > 0,
-                     "MXFP8 prototype requires oneshot M<=32");
+    FLASHINFER_CHECK(oneshot && token_num <= kMaxMxfp8Rows && token_num > 0,
+                     "MXFP8 requires oneshot M<=50");
     FLASHINFER_CHECK(threads_per_block % 4 == 0,
                      "MXFP8 prototype requires four-lane CTA alignment");
   }

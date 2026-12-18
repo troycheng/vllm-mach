@@ -91,8 +91,22 @@ def _eligible(layer):
                                    "ocp_mx_linear", None), Mxfp6Sm120LinearKernel))
 
 
-def decode_supported(x, prefix=None):
-    if (x.ndim != 2 or x.shape[1] != 5120 or x.shape[0] not in _ROWS
+def _extended_rows(layers):
+    # Only extend the complete dense TP2 chain. Older wheels keep M <= 32.
+    attention = [layer.linear_attn for layer in layers if layer.layer_type == "linear_attention"]
+    if not attention or any(a.get_state_dtype()[1] not in (torch.float32, torch.bfloat16)
+                            for a in attention):
+        return ()
+    from .gdn_decode import enabled
+
+    ops = torch.ops.mach_norm_quant
+    if not enabled("BA_OVERLAP") or not hasattr(ops, "max_rows"):
+        return ()
+    return tuple(range(33, min(50, ops.max_rows()) + 1))
+
+
+def decode_supported(x, prefix=None, rows=_ROWS):
+    if (x.ndim != 2 or x.shape[1] != 5120 or x.shape[0] not in rows
             or x.dtype != torch.bfloat16 or not x.is_cuda or not x.is_contiguous()
             or torch.compiler.is_compiling()):
         return False
@@ -147,9 +161,9 @@ def projected(codes, scales, layer):
         codes.shape[0], layer.weight.shape[0], 5120, 1.0, torch.bfloat16)
 
 
-def _forward(layer, hidden_states, residual, positions=None, *, original, **kwargs):
+def _forward(layer, hidden_states, residual, positions=None, *, original, decode_rows=_ROWS, **kwargs):
     prefix = layer.linear_attn.prefix if layer.layer_type == "linear_attention" else None
-    supported = decode_supported(hidden_states, prefix)
+    supported = decode_supported(hidden_states, prefix, decode_rows)
     if residual is not None:
         supported = supported and (residual.shape == hidden_states.shape
                                   and residual.dtype == hidden_states.dtype
@@ -204,12 +218,17 @@ def prepare(model):
     load_library()
     from functools import partial
 
+    extra = _extended_rows(layers)
+    rows = _ROWS + extra
     for layer in layers:
-        layer.forward = types.MethodType(partial(_forward, original=layer.forward), layer)
+        if layer.layer_type == "linear_attention":
+            layer.linear_attn._mach_gdn_extra_rows = extra
+        layer.forward = types.MethodType(
+            partial(_forward, original=layer.forward, decode_rows=rows), layer)
         layer._mach_ar_quant_prepared = True
     _STATS["prepared_layers"] += len(layers)
     from vllm.logger import init_logger
 
     init_logger("vllm.mach.ar_norm").info(
-        "Mach prepared %d Dense AR/GemmaRMSNorm/MXFP8 layers (M2/4/8/16/24/32)", len(layers))
+        "Mach prepared %d Dense AR/GemmaRMSNorm/MXFP8 layers (rows=%s)", len(layers), rows)
     return len(layers)

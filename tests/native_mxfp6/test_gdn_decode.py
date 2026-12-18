@@ -120,7 +120,6 @@ def test_compiled_gdn_out_schema_and_caller_ownership(monkeypatch):
 @torch.inference_mode()
 def test_compiled_gdn_piecewise_changed_inputs(monkeypatch, default_vllm_config):
     """An eager split op must write the buffer a downstream graph captured."""
-    from vllm.compilation import monitor
     from vllm.compilation.cuda_graph import CUDAGraphWrapper, CUDAGraphOptions
     from vllm.config import CompilationMode, CUDAGraphMode, get_current_vllm_config
     from vllm.forward_context import BatchDescriptor, ForwardContext, override_forward_context
@@ -133,7 +132,6 @@ def test_compiled_gdn_piecewise_changed_inputs(monkeypatch, default_vllm_config)
     owner = torch.nn.Module()
     owner.vllm_config = config
     assert gdn_decode._prepare_compiled_dispatch(owner)
-    monkeypatch.setattr(monitor, "cudagraph_capturing_enabled", True)
     layer = SimpleNamespace(_mach_gdn_original=None, _mach_gdn_persistent=True,
                             _mach_gdn_aux=None)
     context = ForwardContext({"test": layer}, {}, {},
@@ -387,6 +385,7 @@ def test_gpu_adapter_matches_native_decode(monkeypatch, tp, hidden, heads, rows)
         num_k_heads=16,
         num_v_heads=heads * tp,
         in_proj_ba=BA(),
+        _mach_gdn_extra_rows=tuple(range(33, 51)) if (tp, hidden) == (2, 5120) else (),
         in_proj_qkvz=lambda _: (mixed, None),
         split_ba=lambda ba: ba.chunk(2, -1),
         conv1d=SimpleNamespace(weight=cw, bias=cb),
@@ -448,3 +447,8 @@ def test_gpu_adapter_matches_native_decode(monkeypatch, tp, hidden, heads, rows)
 @pytest.mark.parametrize("rows", [1, 2, 8])
 def test_tp1_small_batch_adapter(monkeypatch, rows):
     test_gpu_adapter_matches_native_decode(monkeypatch, 1, 2560, 32, rows)
+
+
+@pytest.mark.parametrize("rows", [33, 36, 40, 48, 49, 50])
+def test_tp2_extended_overlap_matches_native_decode(monkeypatch, rows):
+    test_gpu_adapter_matches_native_decode(monkeypatch, 2, 5120, 24, rows)

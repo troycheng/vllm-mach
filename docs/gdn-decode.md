@@ -11,7 +11,7 @@ The launcher stores recurrent state in FP32 by default. Add `--fp16-ssm` to stor
 | Default optimization | Physical token rows | Disable with |
 |---|---|---|
 | Persistent GDN | 1, 2, 4, 8 | `--no-gdn-persistent` |
-| BA overlap | 16, 24, 32 | `--no-gdn-ba-overlap` |
+| BA overlap | 16, 24, 32 and [Dense TP2 with AR fusion](ar-norm-mxfp8.md#installation-and-dispatch) at 33–50 with FP32 state | `--no-gdn-ba-overlap` |
 
 Both routes support FP32 and FP16 recurrent state. Workers prepare scratch buffers and streams during warmup. Prefill, mixed batches, other geometries, speculative decoding, LoRA and split QKV follow the original path.
 
