@@ -6,6 +6,8 @@ The **Triton attention + K128 hybrid head** profile runs on one RTX 5090, TP1. S
 
 The public checkpoint builder reconstructs all 438 tensors from pinned BF16 weights. Native MXFP8, BF16 KV, FP32 GDN and the complete BF16 embedding/head weights are retained; eligible greedy requests use the hybrid head described below.
 
+The native 2B MLP reuses a stream-local workspace for its 2048 × 6144 down projection at 49–64 physical rows. This removes 24 workspace clears per decode step on the tested split-K path. The GEMM selection and reduction order stay unchanged.
+
 ## Build and prepare
 
 Build the shared MXFP8 image from this repository on a Linux host with Docker Buildx and the NVIDIA container runtime. `Dockerfile.mxfp8` pins the vLLM base, installs the hashed build dependencies and builds the official MXFP8 kernel source. It also installs Mach and its MXFP8 runtime source profile; there is no separate 2B Dockerfile or experimental wheel to install.
