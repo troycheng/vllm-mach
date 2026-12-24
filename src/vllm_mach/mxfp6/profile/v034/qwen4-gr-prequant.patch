@@ -1,0 +1,14 @@
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -391,3 +391,3 @@
+                 logger.info_once(
+-                    "Using Qwen4 GR MXFP8 prequant for attention rows 1..8."
++                    "Using Qwen4 GR MXFP8 prequant for attention rows 1..32."
+                 )
+@@ -433,5 +433,5 @@
+         use_prequant = (
+             self._gr_prequant_enabled
+-            and 1 <= hidden_states.shape[0] <= 8
++            and 1 <= hidden_states.shape[0] <= 32
+             and (
+                 self.layer_type != "linear_attention"

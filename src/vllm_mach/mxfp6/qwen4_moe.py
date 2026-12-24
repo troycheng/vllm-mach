@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Qwen4-35B-A3B TP2 routed experts on SM120."""
 
+import os
+
 import mxfp6
 import torch
 
@@ -16,19 +18,39 @@ def grouped_gemm_out(
     *,
     renormalize: bool,
 ) -> None:
-    """Write routed W2 output, using grouped CUTLASS W1 at 64 token rows."""
+    """Keep the grouped W1 summation order when switching to indirect M64."""
     if hidden.shape[0] != 64:
-        return mxfp6.qwen35_grouped_gemm_out(
-            workspace,
-            hidden,
-            router_logits,
-            w1,
-            w1_scales,
-            w2,
-            w2_scales,
-            renormalize=renormalize,
-        )
+        gemm = mxfp6.qwen35_grouped_gemm_out
+    elif _has_ordered_w1(w1):
+        gemm = mxfp6.qwen4_m64_grouped_gemm_out
+    else:
+        gemm = _direct_m64
+    gemm(
+        workspace, hidden, router_logits, w1, w1_scales, w2, w2_scales,
+        renormalize=renormalize,
+    )
 
+
+def _has_ordered_w1(w1: torch.Tensor) -> bool:
+    if (not hasattr(mxfp6, "qwen4_m64_grouped_gemm_out")
+            or os.environ.get("MXFP6_DISABLE_QWEN35_FAST", "").startswith("1")
+            or w1.data_ptr() % 16):
+        return False
+    mxfp6.load_library()
+    return hasattr(torch.ops.mxfp6, "qwen4_m64_grouped_w1_silu_mxfp8_out")
+
+
+def _direct_m64(
+    workspace: mxfp6.Qwen35GroupedWorkspace,
+    hidden: torch.Tensor,
+    router_logits: torch.Tensor,
+    w1: torch.Tensor,
+    w1_scales: torch.Tensor,
+    w2: torch.Tensor,
+    w2_scales: torch.Tensor,
+    *,
+    renormalize: bool,
+) -> None:
     # The indirect schedule aliases router inputs with permuted outputs.
     # Direct routing needs both. Borrow W2's idle output until SiLU completes.
     arena = workspace.routed_output.view(torch.uint8).flatten()

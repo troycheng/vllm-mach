@@ -17,7 +17,7 @@ Mach accelerates Qwen inference on **RTX 5090 (SM120)**. It combines [native MXF
 
 ## Qwen4-35B-A3B on two RTX 5090s
 
-Mach `main` adds **MXFP6 support for Qwen4** through two optimizations. It loads pre-tuned projection configurations for 16, 32 and 64 token rows and uses grouped CUTLASS for the first expert projection at 64 rows. The [integration](docs/native-mxfp6.md#qwen4-35b-a3b) requires a separate Qwen4 `0.34.0_opt` vLLM runner and an MXFP6 checkpoint.
+The [Qwen4 integration](docs/native-mxfp6.md#qwen4-35b-a3b) uses a dedicated `0.34.0_opt` vLLM runner and an MXFP6 checkpoint. At 64 token rows, Mach can fuse the first expert projection, SiLU and MXFP8 quantization while preserving the original FP32 summation order.
 
 <!-- PERFORMANCE:BEGIN -->
 At 64 concurrent requests, the optimized MXFP6 deployment delivered **4,819 output tokens/s** versus **2,321** for vLLM block FP8 (**2.08×**). Per-user decode speed rose from **47.10 to 92.73 tokens/s**. Each request used 3,000 input and 1,000 output tokens.
