@@ -25,6 +25,16 @@ Run TP2, PP1, DP1 with BF16 activations and CUDA Graphs. The tested configuratio
 
 **Experts.** At 64 physical token rows, [Mach](../src/vllm_mach/mxfp6/qwen4_moe.py) reads routed inputs by token index and fuses W1, SiLU and MXFP8 quantization. The kernel preserves grouped CUTLASS W1's four-way FP32 reduction order. Builds without the new operator keep the direct CUTLASS path. All other row counts use the standard grouped path. Physical rows can differ from the number of concurrent requests.
 
+**Gated residuals.** The [Qwen4 runner patch](../src/vllm_mach/mxfp6/profile/v034/qwen4-gr-prequant.patch) extends the existing fused MXFP8 attention input quantization from 8 to 32 rows. It keeps the original eligibility checks, including the exclusion for parallel linear-attention projections. Apply it once when building the custom runner image. Installing the Mach wheel alone leaves the runner unchanged.
+
+```bash
+# From the Mach checkout, against a clean copy of the Qwen4 runner source
+patch -d /path/to/qwen4-runner -p1 --batch --forward --fuzz=0 \
+  < src/vllm_mach/mxfp6/profile/v034/qwen4-gr-prequant.patch
+```
+
+After installing the patched runner, check for `Using Qwen4 GR MXFP8 prequant for attention rows 1..32` in the worker log.
+
 ### Qwen4 measurements
 
 For a 2,048-token prefill with CUDA Graphs enabled on both paths, input throughput rose from **26,292 to 40,138 tokens/s**. At batch 32 with 3,000 tokens of context, decode step time fell **44.5%**. The MoE layers accounted for 2.87 ms of the 5.76 ms saved per step.
