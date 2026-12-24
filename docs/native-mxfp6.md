@@ -8,23 +8,22 @@
 
 ## Qwen4-35B-A3B
 
-The custom `0.34.0_opt` vLLM runner loads the Qwen4-35B-A3B MXFP6 checkpoint and calls [two Mach hooks](https://github.com/troycheng/vllm-mach/commit/c635924208d61095c2e37dd155124b7f90d20e6d). Start with that runner and [mxfp6-sm120 0.3.2](https://github.com/Nekofish-L/mxfp6_sm120/releases/tag/v0.3.2) installed. The [v0.4.0 launchers](../README.md#run-a-released-profile) serve Qwen3.x models.
-
-Install the Mach revision below in the runner environment. It shares the 0.4.0 package version with the earlier release, so reinstall the package even if that version is present.
+Use the [Qwen4 `0.34.0_opt` runner](https://github.com/shpgy-shpgy/vllm/blob/f8cf5a28e260ea43df1e617c39771d25dd822d7c/vllm/models/qwen4_exp/nvidia/model.py) with a Qwen4 MXFP6 checkpoint and two RTX 5090s. [Build the native package](https://github.com/Nekofish-L/mxfp6_sm120/blob/bf52b43ce819152085801123e9cb07337cbaacc8/docs/development.md#source-build) at `bf52b43` for the ordered M64 kernel. Install Mach from this checkout into the runner environment.
 
 ```bash
-python -m pip install --no-deps --force-reinstall \
-  "vllm-mach @ git+https://github.com/troycheng/vllm-mach.git@c635924208d61095c2e37dd155124b7f90d20e6d"
+python -m pip install --no-deps --force-reinstall .
 export MXFP6_AUTOTUNE=off
-export VLLM_MACH_MOE_PROJECTION_TUNING=1
+export VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1
+export VLLM_QWEN4_MXFP6_GR_DECODE=1  # quantize_hyper_connections=true
+export VLLM_QWEN4_MXFP6_GR_PREFILL_AR=1
+unset VLLM_MACH_MOE_PROJECTION_TUNING
 ```
 
-For a checkpoint with quantized gated residuals (`quantize_hyper_connections=true`), also set `VLLM_QWEN4_MXFP6_GR_DECODE=1`. Launch the Qwen4 runner with TP2 on two SM120 GPUs, BF16 activations, PP1 and DP1. Leave expert parallelism, speculative decoding and LoRA off.
+Run TP2, PP1, DP1 with BF16 activations and CUDA Graphs. The tested configuration uses BF16 SSM, NVFP4 KV and an FP8 indexer, with expert parallelism, speculative decoding and LoRA disabled.
 
-- **Projections.** Before CUDA Graph capture, the runner calls [`moe_projection.prepare`](../src/vllm_mach/mxfp6/moe_projection.py). Workers verify the native ABI and install [ten W6A8 configurations](../src/vllm_mach/mxfp6/profile/qwen4_moe_projection.json) across 16, 32 and 64 physical token rows, including the 10240 × 2048 projection. Look for `Mach installed 10 Qwen4-35B TP2 projection configs (native-w6a8-30-v5)` in the worker log.
-- **Experts.** At 64 physical rows, [`qwen4_moe.grouped_gemm_out`](../src/vllm_mach/mxfp6/qwen4_moe.py) prepares grouped CUTLASS W1 metadata while routing activations. SiLU and MXFP8 quantization feed the existing W2 kernel using the runner's workspace. Other row counts use the standard grouped path.
+**Projections.** With this native build the runner selects static W6A8 dispatch. In automatic mode it enables overlapping the GDN BA and QKVZ projections for 4–64 rows. Check for `Enabled Qwen4 GDN BA/QKVZ projection overlap at 4..64 rows` in the worker log. Forcing the older Mach projection table with `VLLM_MACH_MOE_PROJECTION_TUNING=1` requires the v5 ABI.
 
-Physical rows count tokens in a kernel invocation. The [serving results](performance.md#qwen4-35b-a3b) measure concurrent requests.
+**Experts.** At 64 physical token rows, [Mach](../src/vllm_mach/mxfp6/qwen4_moe.py) reads routed inputs by token index and fuses W1, SiLU and MXFP8 quantization. The kernel preserves grouped CUTLASS W1's four-way FP32 reduction order. Builds without the new operator keep the direct CUTLASS path. All other row counts use the standard grouped path. Physical rows can differ from the number of concurrent requests.
 
 ### Qwen4 measurements
 

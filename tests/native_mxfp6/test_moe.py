@@ -315,13 +315,52 @@ def test_moe_preserves_explicit_graph_sizes_and_vllm_defaults(tmp_path, model_ty
     assert command[-len(override) :] == override
 
 
+def test_qwen4_ordered_w1_is_limited_to_supported_m64(monkeypatch):
+    pytest.importorskip("mxfp6")
+    from vllm_mach.mxfp6 import qwen4_moe as moe
+
+    ops = SimpleNamespace(qwen4_m64_grouped_w1_silu_mxfp8_out=object())
+    ordered, direct, standard = Mock(), Mock(), Mock()
+    package = SimpleNamespace(
+        load_library=Mock(), qwen4_m64_grouped_gemm_out=ordered,
+        qwen35_grouped_gemm_out=standard,
+    )
+    monkeypatch.setattr(moe, "mxfp6", package)
+    monkeypatch.setattr(moe, "_direct_m64", direct)
+    monkeypatch.setattr(torch.ops, "mxfp6", ops)
+    monkeypatch.delenv("MXFP6_DISABLE_QWEN35_FAST", raising=False)
+    w1 = torch.empty(32, dtype=torch.uint8)
+
+    def run(m, weight=w1):
+        hidden = torch.empty(m, 2048, dtype=torch.bfloat16)
+        moe.grouped_gemm_out(None, hidden, None, weight, None, None, None, renormalize=False)
+
+    for m in (16, 24, 32, 48, 63, 65, 128):
+        run(m)
+    assert standard.call_count == 7
+    package.load_library.assert_not_called()
+    run(64)
+    assert ordered.call_count == 1 and not ordered.call_args.kwargs["renormalize"]
+    direct.assert_not_called()
+
+    run(64, w1[1:])
+    monkeypatch.setenv("MXFP6_DISABLE_QWEN35_FAST", "1")
+    run(64)
+    monkeypatch.delenv("MXFP6_DISABLE_QWEN35_FAST")
+    del ops.qwen4_m64_grouped_w1_silu_mxfp8_out
+    run(64)
+    del package.qwen4_m64_grouped_gemm_out
+    run(64)
+    assert direct.call_count == 4 and ordered.call_count == 1
+
+
 @torch.inference_mode()
 def test_qwen4_grouped_w1_replays_changing_expert_load():
     """Exercise scratch reuse and device-side metadata with new routes each replay."""
     mxfp6 = pytest.importorskip("mxfp6")
     if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (12, 0):
         pytest.skip("requires SM120")
-    from vllm_mach.mxfp6.qwen4_moe import grouped_gemm_out
+    from vllm_mach.mxfp6.qwen4_moe import _direct_m64, grouped_gemm_out
 
     gen = torch.Generator(device="cuda").manual_seed(64)
     options = dict(dtype=torch.uint8, device="cuda")
@@ -351,7 +390,7 @@ def test_qwen4_grouped_w1_replays_changing_expert_load():
         hidden.normal_(generator=gen)
         logits.normal_(generator=gen)
         logits[:, active:].fill_(-128)
-        run(mxfp6.qwen35_grouped_gemm_out)
+        run(_direct_m64)
         expected = output.clone()
         graph.replay()
         torch.testing.assert_close(output, expected, rtol=0, atol=0)
