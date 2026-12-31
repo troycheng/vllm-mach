@@ -52,7 +52,7 @@ with fusion enabled, the following norm owns it.
 
 ### Build a dedicated v6 MoE image
 
-From Mach `main`, build against [the ordered v6 revision](https://github.com/Nekofish-L/mxfp6_sm120/commit/5fb3b0d87bfbf323b8b6463f56814b30ec9aaf91). Both native builds report version `0.3.2`. Confirm the W6A8 ABI in the worker log.
+From the Mach checkout, build against [the ordered v6 revision](https://github.com/Nekofish-L/mxfp6_sm120/commit/5fb3b0d87bfbf323b8b6463f56814b30ec9aaf91). Both native builds report version `0.3.2`. Confirm the W6A8 ABI in the worker log.
 
 ```bash
 docker buildx build --load -f deploy/Dockerfile -t vllm-mach:moe-v6 \

@@ -2,7 +2,7 @@
 
 | Model | Setup | Execution |
 |---|---|---|
-| Qwen4-35B-A3B | [Custom runner integration](#qwen4-35b-a3b) | TP2 expert and projection hooks on `main` |
+| Qwen4-35B-A3B | [Custom runner integration](#qwen4-35b-a3b) | TP2 expert and projection hooks |
 | Qwen3.8-27B | [Dense launcher](installation.md#qwen38-27b-dense) | TP2 with owner and lossless prefill |
 | Qwen3.5-35B-A3B | [MoE launcher](qwen35-moe.md) | TP2 with grouped experts and tuned projections |
 

@@ -6,7 +6,7 @@ Start with [performance by model size](performance.md), then choose the [Qwen4 r
 
 | Model / path | Start here | Model inputs |
 |---|---|---|
-| Qwen4-35B-A3B MXFP6 | [Runner integration on main](native-mxfp6.md#qwen4-35b-a3b) | Qwen4 MXFP6 checkpoint and Qwen4-enabled `0.34.0_opt` runner |
+| Qwen4-35B-A3B MXFP6 | [Custom runner integration](native-mxfp6.md#qwen4-35b-a3b) | Qwen4 MXFP6 checkpoint and Qwen4-enabled `0.34.0_opt` runner |
 | Qwen3.5-2B MXFP8 | [Champion](mxfp8-2b-champion.md) | [Public BF16 reconstruction](mxfp8-2b-model.md) |
 | Qwen3.5-based 2B NVFP4 | [Shared GDN runtime](gdn-runtime.md) | Existing compatible compressed-tensors NVFP4 checkpoint |
 | Qwen3.5-4B MXFP8 | [Champion](mxfp8-champion.md) | [BF16 + released L0 asset](mxfp8-model.md) |
