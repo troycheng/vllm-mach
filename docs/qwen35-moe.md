@@ -41,11 +41,25 @@ with fusion enabled, the following norm owns it.
 
 ## Projection dispatch
 
-At startup each eligible worker installs [37 W6A8 configurations](../src/vllm_mach/mxfp6/profile/qwen35_moe_projection.json) before CUDA Graph capture. The table covers selected shapes at 32, 36, 40, 48, 56, 64, 72, 80, 96, 112, 128 and 160 physical token rows. These row counts do not restrict request concurrency or KV capacity.
+[Mach](../src/vllm_mach/mxfp6/moe_projection.py) selects the projection policy for Qwen3.5-35B-A3B on SM120 before CUDA Graph capture. It requires BF16 output and TP2/PP1/DP1. Context or expert parallelism, microbatching, LoRA and speculative decoding use standard dispatch.
 
-The [dispatch code](../src/vllm_mach/mxfp6/moe_projection.py) checks the model geometry, native ABI `native-w6a8-30-v5`, SM120, BF16 output and TP2/PP1/DP1. Context or expert parallelism, microbatching, LoRA and speculative decoding use standard dispatch.
+| Native ABI | Worker setup |
+|---|---|
+| `native-w6a8-30-v5` | The default image uses [37 measured configurations](../src/vllm_mach/mxfp6/profile/qwen35_moe_projection.json). |
+| `native-w6a8-18-v6` | Requires a build with `set_qwen35_tp2_compat`. The policy preserves the accumulation order for projections, routing and expert GEMMs. |
 
-`VLLM_MACH_MOE_PROJECTION_TUNING=auto` selects the table when native autotuning is off, as in the Mach launcher. Set `0` to disable the table or `1` to require autotuning off for eligible models. Restart workers when changing the setting. The [projection study](data/moe-projection-20260923.json) records the original paired measurements and fixed-token checks.
+`VLLM_MACH_MOE_PROJECTION_TUNING=auto` selects the policy when native autotuning is off, as in the Mach launcher. Set `0` to disable the policy or `1` to require autotuning off for eligible models. Restart workers after changing the setting. The [projection study](data/moe-projection-20260923.json) records the original paired measurements and fixed-token checks.
+
+### Build a dedicated v6 MoE image
+
+From Mach `main`, build against [the ordered v6 revision](https://github.com/Nekofish-L/mxfp6_sm120/commit/5fb3b0d87bfbf323b8b6463f56814b30ec9aaf91). Both native builds report version `0.3.2`. Confirm the W6A8 ABI in the worker log.
+
+```bash
+docker buildx build --load -f deploy/Dockerfile -t vllm-mach:moe-v6 \
+  --build-arg MXFP6_REVISION=5fb3b0d87bfbf323b8b6463f56814b30ec9aaf91 .
+```
+
+With the default launcher settings, the log includes `Mach enabled Qwen3.5-35B TP2 ordered projections and W2 (native-w6a8-18-v6)`. The v5 build logs `Mach installed 37 Qwen3.5-35B TP2 projection configs`. Use a separate worker for [Qwen4](native-mxfp6.md#qwen4-35b-a3b), which uses static v6 dispatch.
 
 ## Compact MoE at high token counts
 

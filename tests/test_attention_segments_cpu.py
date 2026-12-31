@@ -1,6 +1,5 @@
 """Profile admission for the original fixed attention partitioning; no GPU."""
-import ast,copy,os,unittest
-from pathlib import Path
+import copy,os,unittest
 from types import SimpleNamespace as N
 from unittest.mock import patch
 from vllm_mach.runtime import attention
@@ -22,14 +21,16 @@ class AttentionPartitionProfiles(unittest.TestCase):
    bad=copy.deepcopy(cfg);bad.model_config.model_arch_config.quantization_config['global_quant_config']['weight'][field]=value;self.assertFalse(attention.preserve_old_softmax_segments(bad))
   cfg.model_config.quantization='compressed-tensors';self.assertFalse(attention.preserve_old_softmax_segments(cfg))
  def test_native_marker_follows_actual_plugin_registration_result(self):
-  source=Path(__file__).resolve().parents[1]/'src/vllm_mach/plugin.py'
-  fn=next(n for n in ast.parse(source.read_text()).body if isinstance(n,ast.FunctionDef)and n.name=='register')
-  for registered in(False,True):
-   attention._NATIVE_REGISTERED=False
-   from vllm_mach.stack import SUPPORTED_VLLM
-   ns=dict(__package__='vllm_mach',os=os,version=lambda _: '0.33.0',SUPPORTED_VLLM=SUPPORTED_VLLM,register_dense_kernel=lambda:registered,register_compile_factors=lambda:None)
-   exec(compile(ast.Module(body=[fn],type_ignores=[]),str(source),'exec'),ns);ns['register']()
-   self.assertEqual(attention._NATIVE_REGISTERED,registered)
+  from vllm_mach import plugin
+
+  for registered in (False, True):
+   with (self.subTest(registered=registered),
+         patch.object(attention, '_NATIVE_REGISTERED', False),
+         patch.object(plugin, 'version', return_value='0.34.0'),
+         patch.object(plugin, 'register_dense_kernel', return_value=registered),
+         patch.object(plugin, 'register_compile_factors')):
+    plugin.register()
+    self.assertEqual(attention._NATIVE_REGISTERED, registered)
  def test_only_explicit_two_b_profile_and_BF16_cache(self):
   cfg=config()
   with patch.dict(os.environ,{'VLLM_MACH_PROFILE':'qwen35-2b-mxfp8-champion-v1'}):

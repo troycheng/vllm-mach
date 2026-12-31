@@ -176,8 +176,14 @@ def test_direct_install_verifies_versions_by_default(staged, monkeypatch):
 
 def test_bundled_profile_has_one_runtime_layer_and_exact_hashes():
     manifest = installer.load_manifest()
-    assert set(p.name for p in installer.profile_directory(installer.PROFILE).glob("*.patch")) == {
-        "runtime.patch", "flashinfer-local-ipc.patch"}
+    runtime = {"runtime.patch", "flashinfer-local-ipc.patch"}
+    assert {group["patch"] for group in manifest["namespaces"].values()} == runtime
+    bundled = {p.name for p in installer.profile_directory(installer.PROFILE).glob("*.patch")}
+    if manifest["vllm"] == "0.34.0":
+        # The custom Qwen4 runner patch ships next to the stock profile.
+        assert bundled == runtime | {"qwen4-gr-prequant.patch"}
+    else:
+        assert bundled == runtime
     assert manifest["vllm"] == installer.BASE_PACKAGES["vllm"]
     assert "moe_source" not in manifest
     assert len(manifest["namespaces"]["flashinfer"]["files"]) == 2

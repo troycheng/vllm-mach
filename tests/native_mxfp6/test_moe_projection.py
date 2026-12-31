@@ -125,6 +125,32 @@ def test_qwen4_skips_unmeasured_configurations(qwen4, monkeypatch, mismatch):
     assert not qwen4.ops.calls
 
 
+def test_qwen35_v6_uses_reduction_policy_without_v5_ids(eligible):
+    eligible.ops.abi = "native-w6a8-18-v6"
+    enabled = []
+    eligible.ops.set_qwen35_tp2_compat = lambda _, on: enabled.append(on)
+    assert projection.prepare(eligible.model, eligible.problems, torch.bfloat16) == 1
+    assert enabled == [True]
+    assert not eligible.ops.calls
+
+
+def test_qwen35_v6_requires_reduction_policy(eligible):
+    eligible.ops.abi = "native-w6a8-18-v6"
+    with pytest.raises(RuntimeError, match="Qwen35 TP2 compatibility"):
+        projection.prepare(eligible.model, eligible.problems, torch.bfloat16)
+    assert not eligible.ops.calls
+
+
+def test_qwen4_never_installs_qwen35_policy(qwen4, monkeypatch):
+    qwen4.ops.abi = "native-w6a8-18-v6"
+    qwen4.ops.set_qwen35_tp2_compat = lambda *_: pytest.fail("unexpected Qwen3.5 policy")
+    assert projection.prepare(qwen4.model, qwen4.problems, torch.bfloat16) == 0
+    monkeypatch.setenv("VLLM_MACH_MOE_PROJECTION_TUNING", "1")
+    with pytest.raises(RuntimeError, match="forced Qwen4 projection table requires the v5 ABI"):
+        projection.prepare(qwen4.model, qwen4.problems, torch.bfloat16)
+    assert not qwen4.ops.calls
+
+
 def test_abi_is_checked_before_any_registration(eligible):
     eligible.ops.abi = "native-w6a8-30-v4"
     with pytest.raises(RuntimeError, match="config ABI mismatch"):

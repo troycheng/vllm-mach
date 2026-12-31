@@ -159,7 +159,7 @@ def install_profile(site: Path, flashinfer_site: Path, *, apply: bool = False,
 
 
 def check_mxfp6_producers() -> None:
-    """Reject the older 0.2.1 binary before patching or launching workers."""
+    """Check the loaded producer APIs before patching or launching workers."""
     import mxfp6
     import torch
 
@@ -177,9 +177,8 @@ def check_mxfp6_producers() -> None:
     if missing:
         raise RuntimeError(
             "MXFP6 is missing required producer operations: " + ", ".join(missing)
-            + ". Rebuild Nekofish-L/mxfp6_sm120 at "
-            "cd4e964c391fcb8aaf1a27d28a63d778e3a38ece and force-reinstall the wheel; "
-            "the original 0.2.1 release is insufficient. See docs/installation.md."
+            + ". Rebuild with deploy/build-mxfp6.py and force-reinstall the wheel. "
+            "See docs/installation.md for the native revision."
         )
 
 

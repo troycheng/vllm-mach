@@ -98,9 +98,23 @@ def prepare(model, problems, dtype: torch.dtype) -> int:
     ops = torch.ops.mxfp6
     if not all(hasattr(ops, name) for name in ("w6a8_config_abi", "set_w6a8_config")):
         raise RuntimeError("MoE projection tuning requires an updated mxfp6-sm120 build")
-    table = json.loads(table_path.read_text())
     anchor = torch.empty(0, device=device, dtype=torch.uint8)
     actual_abi = ops.w6a8_config_abi(anchor)
+    if actual_abi == "native-w6a8-18-v6":
+        if model_type == "qwen4_exp_text":
+            if mode == "1":
+                raise RuntimeError("The forced Qwen4 projection table requires the v5 ABI")
+            logger.info("Mach Qwen4 uses native W6A8 static projection dispatch")
+            return 0
+        # v6 reuses config IDs for different kernels. Select its native
+        # reduction policy before workspace planning instead of loading v5 IDs.
+        if not hasattr(ops, "set_qwen35_tp2_compat"):
+            raise RuntimeError("Qwen3.5 MoE needs native v6 with Qwen35 TP2 compatibility")
+        ops.set_qwen35_tp2_compat(anchor, True)
+        logger.info("Mach enabled Qwen3.5-35B TP2 ordered projections and W2 (%s)", actual_abi)
+        return 1  # One installed policy. Zero signals an ineligible model.
+
+    table = json.loads(table_path.read_text())
     if actual_abi != table["native_config_abi"]:
         raise RuntimeError(
             f"MoE projection config ABI mismatch: {actual_abi!r}; "

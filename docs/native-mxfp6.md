@@ -8,7 +8,7 @@
 
 ## Qwen4-35B-A3B
 
-Use the [Qwen4 `0.34.0_opt` runner](https://github.com/shpgy-shpgy/vllm/blob/f8cf5a28e260ea43df1e617c39771d25dd822d7c/vllm/models/qwen4_exp/nvidia/model.py) with a Qwen4 MXFP6 checkpoint and two RTX 5090s. [Build the native package](https://github.com/Nekofish-L/mxfp6_sm120/blob/bf52b43ce819152085801123e9cb07337cbaacc8/docs/development.md#source-build) at `bf52b43` for the ordered M64 kernel. Install Mach from this checkout into the runner environment.
+Use the [Qwen4 `0.34.0_opt` runner](https://github.com/shpgy-shpgy/vllm/blob/f8cf5a28e260ea43df1e617c39771d25dd822d7c/vllm/models/qwen4_exp/nvidia/model.py) with a Qwen4 MXFP6 checkpoint and two RTX 5090s. [Build the native package](https://github.com/Nekofish-L/mxfp6_sm120/blob/5fb3b0d87bfbf323b8b6463f56814b30ec9aaf91/docs/development.md#source-build) at [`5fb3b0d`](https://github.com/Nekofish-L/mxfp6_sm120/commit/5fb3b0d87bfbf323b8b6463f56814b30ec9aaf91) for the ordered M64 kernel and the v6 ABI. Install Mach from this checkout into the runner environment.
 
 ```bash
 python -m pip install --no-deps --force-reinstall .
@@ -21,7 +21,7 @@ unset VLLM_MACH_MOE_PROJECTION_TUNING
 
 Run TP2, PP1, DP1 with BF16 activations and CUDA Graphs. The tested configuration uses BF16 SSM, NVFP4 KV and an FP8 indexer, with expert parallelism, speculative decoding and LoRA disabled.
 
-**Projections.** With this native build the runner selects static W6A8 dispatch. In automatic mode it enables overlapping the GDN BA and QKVZ projections for 4–64 rows. Check for `Enabled Qwen4 GDN BA/QKVZ projection overlap at 4..64 rows` in the worker log. Forcing the older Mach projection table with `VLLM_MACH_MOE_PROJECTION_TUNING=1` requires the v5 ABI.
+**Projections.** The Qwen4 runner and the Mach projection hook use native static dispatch with the v6 W6A8 ABI. The [ten Qwen4 overrides](../src/vllm_mach/mxfp6/profile/qwen4_moe_projection.json) apply only to v5. In automatic mode the Qwen4 runner overlaps the GDN BA and QKVZ projections for 4–64 rows. Check for `Enabled Qwen4 GDN BA/QKVZ projection overlap at 4..64 rows` in the worker log. Forcing the older Mach projection table with `VLLM_MACH_MOE_PROJECTION_TUNING=1` requires the v5 ABI.
 
 **Experts.** At 64 physical token rows, [Mach](../src/vllm_mach/mxfp6/qwen4_moe.py) reads routed inputs by token index and fuses W1, SiLU and MXFP8 quantization. The kernel preserves grouped CUTLASS W1's four-way FP32 reduction order. Builds without the new operator keep the direct CUTLASS path. All other row counts use the standard grouped path. Physical rows can differ from the number of concurrent requests.
 
