@@ -42,10 +42,10 @@ Output tokens/s on RTX 5090 with 3,000 input and 1,000 output tokens per request
 
 ## Run a released profile
 
-[Mach v0.4.0](https://github.com/troycheng/vllm-mach/releases/tag/v0.4.0) predates the Qwen4 integration. It ships the five Qwen3.x profiles below for vLLM 0.34.0 and 0.33.0. Use Linux x86-64, Python 3.12, Docker Buildx and the NVIDIA container runtime. See [runtime versions](docs/installation.md#runtime-versions).
+[Mach v0.5.0](https://github.com/troycheng/vllm-mach/releases/tag/v0.5.0) includes the [Qwen4 integration for the custom runner](docs/native-mxfp6.md#qwen4-35b-a3b) and five Qwen3.x profiles for vLLM 0.34.0 and 0.33.0. The Docker builds below serve Qwen3.x. Use Linux x86-64, Python 3.12, Docker Buildx and the NVIDIA container runtime. See [runtime versions](docs/installation.md#runtime-versions).
 
 ```bash
-git clone --branch v0.4.0 --depth 1 https://github.com/troycheng/vllm-mach.git
+git clone --branch v0.5.0 --depth 1 https://github.com/troycheng/vllm-mach.git
 cd vllm-mach
 ```
 

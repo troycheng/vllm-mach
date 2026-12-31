@@ -8,7 +8,7 @@ The profile keeps the checkpoint's block-FP8 weights and FP32 block scales. MXFP
 
 ## Build
 
-Build from `main` using `deploy/Dockerfile.fp8`.
+Build from the Mach checkout using `deploy/Dockerfile.fp8`.
 
 ```bash
 docker buildx build --load \

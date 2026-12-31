@@ -5,7 +5,7 @@ Mach builds on the official vLLM 0.34.0 image for RTX 5090 (SM120). The same sou
 ## Build an image
 
 ```bash
-git clone --branch v0.4.0 --depth 1 https://github.com/troycheng/vllm-mach.git
+git clone --branch v0.5.0 --depth 1 https://github.com/troycheng/vllm-mach.git
 cd vllm-mach
 docker buildx build --load --build-arg MAX_JOBS=2 \
   -f deploy/Dockerfile -t vllm-mach:mxfp6 .
@@ -45,7 +45,7 @@ installed in an image without Git can instead supply
 | CUDA compiler | 13.0.88 |
 | NCCL | 2.30.7 |
 
-By default, the Docker images and source installer build the native library from [`dd9752f`](https://github.com/Nekofish-L/mxfp6_sm120/commit/dd9752fb7743012136e32e49aecd4eb9b7dd6d94). See [the Qwen3.5 MoE build](qwen35-moe.md#build-a-dedicated-v6-moe-image) for the v6 override on Mach `main`.
+By default, the Docker images and source installer build the native library from [`dd9752f`](https://github.com/Nekofish-L/mxfp6_sm120/commit/dd9752fb7743012136e32e49aecd4eb9b7dd6d94). See [the Qwen3.5 MoE build](qwen35-moe.md#build-a-dedicated-v6-moe-image) for the v6 override.
 
 The wheel records the actual Torch/CUDA ABI, Python/toolchain identity and both native library hashes in `mxfp6/build_info.json`. The accompanying external build receipt, `mxfp8-build.json`, records source and patched CUTLASS fingerprints, build options and the wheel hash. The shared [native build entry](../deploy/build-mxfp8.py) produces both libraries and the external receipt. Mach's Dockerfiles also restore the Torch-required NCCL version and install the pinned build dependencies.
 

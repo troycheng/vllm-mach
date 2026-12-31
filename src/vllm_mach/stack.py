@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from packaging.version import InvalidVersion, Version
 
-MACH_VERSION = "0.4.0"
+MACH_VERSION = "0.5.0"
 SUPPORTED_VLLM = ("0.33.0", "0.34.0")
 _VLLM_BASE_COMMITS = {
     "0.33.0": "4ba787ec9959e566d3b587a796dff07673324da5",
