@@ -1,5 +1,6 @@
 """Mach's graph-changing settings must participate in vLLM's AOT lookup."""
 import logging
+import os
 
 import pytest
 
@@ -37,7 +38,11 @@ def test_compile_factors_preserve_other_existing_boolean_getters(monkeypatch):
     name = "VLLM_MACH_MXFP8_NORM_QUANT"
     monkeypatch.setattr(envs, "environment_variables", dict(envs.environment_variables))
     monkeypatch.setenv(name, "0")
-    getter = envs.environment_variables[name]
+    # Model a custom runner that defines a typed getter before Mach loads.
+    def getter():
+        return os.environ.get(name, "0") == "1"
+
+    monkeypatch.setitem(envs.environment_variables, name, getter)
     register_compile_factors()
     assert envs.environment_variables[name] is getter
     assert getattr(envs, name) is False
